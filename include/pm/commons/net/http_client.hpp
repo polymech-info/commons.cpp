@@ -16,6 +16,10 @@ namespace pm::commons::net {
 [[nodiscard]] Response request_to_file(const Request& req, const std::filesystem::path& dest,
                                        FileOptions options = {});
 
+/// Stream @p src as the request body (does not buffer the file in memory).
+[[nodiscard]] Response request_from_file(const Request& req, const std::filesystem::path& src,
+                                         UploadOptions options = {});
+
 /// Stream response body through @p options.on_body. Does not buffer the body.
 [[nodiscard]] Response request_stream(const Request& req, StreamOptions options);
 

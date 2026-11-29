@@ -69,4 +69,11 @@ struct FileOptions {
     std::uint64_t expected_size = 0;
 };
 
+/// Upload a local file as the request body (PUT/POST). Does not load the file
+/// into @c Request::body. @c known_size 0 means size from the filesystem.
+struct UploadOptions {
+    Progress on_progress;
+    std::uint64_t known_size = 0;
+};
+
 } // namespace pm::commons::net

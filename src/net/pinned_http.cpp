@@ -233,12 +233,15 @@ curl_slist* build_headers(const Request& req)
     return hdr;
 }
 
-void apply_common(CURL* curl, const Request& req, const std::string& pin, curl_slist* hdr)
+void apply_common(CURL* curl, const Request& req, const std::string& pin, curl_slist* hdr,
+                  bool set_buffered_body = true)
 {
     curl_easy_setopt(curl, CURLOPT_URL, req.url.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdr);
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, req.method.c_str());
-    if (!req.body.empty() || req.method == "POST" || req.method == "PUT" || req.method == "PATCH") {
+    if (set_buffered_body
+        && (!req.body.empty() || req.method == "POST" || req.method == "PUT"
+            || req.method == "PATCH")) {
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, req.body.data());
         curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(req.body.size()));
     }
@@ -313,6 +316,105 @@ Response request(const Request& req)
         return out;
     }
     out.ok = true;
+    return out;
+}
+
+struct UploadSrc {
+    FILE* fp = nullptr;
+    std::uint64_t size = 0;
+    std::uint64_t sent = 0;
+    Progress progress;
+    CancelCheck cancel;
+    bool cancelled = false;
+};
+
+size_t read_upload(char* ptr, size_t size, size_t nmemb, void* userdata)
+{
+    auto* src = static_cast<UploadSrc*>(userdata);
+    if (src->cancel && src->cancel()) {
+        src->cancelled = true;
+        return CURL_READFUNC_ABORT;
+    }
+    const auto n = std::fread(ptr, 1, size * nmemb, src->fp);
+    src->sent += n;
+    if (src->progress)
+        src->progress(src->sent, src->size);
+    return n;
+}
+
+Response request_from_file(const Request& req, const std::filesystem::path& src, UploadOptions options)
+{
+    if (req.url.empty())
+        return fail("EINVAL", "url is required");
+    if (src.empty())
+        return fail("EINVAL", "src is required");
+    if (req.cancel && req.cancel())
+        return fail("ECANCEL", "cancelled");
+
+    const auto prep = prepare_pin(req);
+    if (!prep.ok)
+        return fail(prep.code, prep.err);
+
+    FILE* fp = nullptr;
+#if defined(_WIN32)
+    if (_wfopen_s(&fp, src.wstring().c_str(), L"rb") != 0 || !fp)
+        return fail("EIO", "could not open source");
+#else
+    fp = std::fopen(src.string().c_str(), "rb");
+    if (!fp)
+        return fail("EIO", "could not open source");
+#endif
+
+    std::uint64_t known = options.known_size;
+    if (known == 0) {
+        std::error_code ec;
+        known = std::filesystem::file_size(src, ec);
+        if (ec) {
+            std::fclose(fp);
+            return fail("EIO", "could not size source");
+        }
+    }
+
+    UploadSrc upload;
+    upload.fp = fp;
+    upload.size = known;
+    upload.progress = std::move(options.on_progress);
+    upload.cancel = req.cancel;
+
+    CURL* curl = curl_easy_init_ca();
+    if (!curl) {
+        std::fclose(fp);
+        return fail("EIO", "curl_easy_init failed");
+    }
+
+    Response out;
+    std::string response_body;
+    curl_slist* hdr = build_headers(req);
+    apply_common(curl, req, prep.pin, hdr, false);
+    curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L);
+    curl_easy_setopt(curl, CURLOPT_READFUNCTION, read_upload);
+    curl_easy_setopt(curl, CURLOPT_READDATA, &upload);
+    curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, static_cast<curl_off_t>(known));
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_string);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response_body);
+
+    const CURLcode cc = curl_easy_perform(curl);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &out.status);
+    curl_slist_free_all(hdr);
+    curl_easy_cleanup(curl);
+    std::fclose(fp);
+
+    if (upload.cancelled)
+        return fail("ECANCEL", "cancelled");
+    if (cc == CURLE_ABORTED_BY_CALLBACK)
+        return fail("ECANCEL", "cancelled");
+    if (cc != CURLE_OK) {
+        out.code = "EIO";
+        out.error = std::string("curl_easy_perform: ") + curl_easy_strerror(cc);
+        return out;
+    }
+    out.ok = true;
+    out.body = std::move(response_body);
     return out;
 }
 
