@@ -6,11 +6,54 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <mutex>
 #include <string_view>
 #include <utility>
 
 namespace pm::commons::net {
 namespace {
+
+/// Cross-thread connection / TLS / DNS reuse for phone Range seeks and
+/// repeated pinned calls. curl_easy_cleanup alone drops the TCP connection.
+struct CurlShare {
+    CURLSH* handle = nullptr;
+    std::mutex locks[CURL_LOCK_DATA_LAST];
+
+    CurlShare()
+    {
+        handle = curl_share_init();
+        if (!handle)
+            return;
+        curl_share_setopt(handle, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+        curl_share_setopt(handle, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+        curl_share_setopt(handle, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
+        curl_share_setopt(
+            handle, CURLSHOPT_LOCKFUNC, +[](CURL*, curl_lock_data data, curl_lock_access, void* user) {
+                auto* self = static_cast<CurlShare*>(user);
+                if (data >= 0 && data < CURL_LOCK_DATA_LAST)
+                    self->locks[data].lock();
+            });
+        curl_share_setopt(
+            handle, CURLSHOPT_UNLOCKFUNC, +[](CURL*, curl_lock_data data, void* user) {
+                auto* self = static_cast<CurlShare*>(user);
+                if (data >= 0 && data < CURL_LOCK_DATA_LAST)
+                    self->locks[data].unlock();
+            });
+        curl_share_setopt(handle, CURLSHOPT_USERDATA, this);
+    }
+
+    ~CurlShare()
+    {
+        if (handle)
+            curl_share_cleanup(handle);
+    }
+};
+
+CurlShare& curl_share()
+{
+    static CurlShare share;
+    return share;
+}
 
 CURL* curl_easy_init_ca()
 {
@@ -24,6 +67,8 @@ CURL* curl_easy_init_ca()
     if (ca && ca[0])
         curl_easy_setopt(curl, CURLOPT_CAINFO, ca);
 #endif
+    if (auto* sh = curl_share().handle)
+        curl_easy_setopt(curl, CURLOPT_SHARE, sh);
     return curl;
 }
 
