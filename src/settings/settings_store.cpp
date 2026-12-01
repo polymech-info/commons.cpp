@@ -300,8 +300,15 @@ bool load_subtree(const std::string& key, json& out, std::string& err)
     return true;
 }
 
+std::mutex& settings_commit_mu()
+{
+    static std::mutex gate;
+    return gate;
+}
+
 bool mutate_settings_root(const char* /*context*/, const SettingsRootMutator& mutator, std::string& err)
 {
+    std::lock_guard<std::mutex> lock(settings_commit_mu());
     json root;
     if (!media::portable_settings::read_settings_profile_json(root, err))
         return false;
@@ -329,14 +336,18 @@ bool merge_subtree_object(const std::string& key, const json& fields, std::strin
         err = "merge_subtree_object fields must be object";
         return false;
     }
-    json current;
-    if (!load_subtree(key, current, err))
-        return false;
-    if (!current.is_object())
-        current = json::object();
-    for (auto it = fields.begin(); it != fields.end(); ++it)
-        current[it.key()] = it.value();
-    return save_subtree(key, current, err);
+    return mutate_settings_root(
+        "merge_subtree_object",
+        [&](json& root, std::string&) {
+            json current = json::object();
+            if (root.contains(key) && root[key].is_object())
+                current = root[key];
+            for (auto it = fields.begin(); it != fields.end(); ++it)
+                current[it.key()] = it.value();
+            root[key] = std::move(current);
+            return true;
+        },
+        err);
 }
 
 bool load_providers(ProviderMap& out, std::string& err)
@@ -346,22 +357,22 @@ bool load_providers(ProviderMap& out, std::string& err)
 
 bool save_providers(const ProviderMap& providers, std::string& err)
 {
-    json root;
-    if (!media::portable_settings::read_settings_profile_json(root, err))
-        return false;
-    if (!root.is_object())
-        root = json::object();
-    json jp = json::object();
-    for (const auto& kv : providers) {
-        json row = json::object();
-        if (!kv.second.api_key.empty()) row["api_key"] = kv.second.api_key;
-        if (!kv.second.base_url.empty()) row["base_url"] = kv.second.base_url;
-        if (!kv.second.default_model.empty()) row["default_model"] = kv.second.default_model;
-        jp[kv.first] = std::move(row);
-    }
-    root["providers"] = std::move(jp);
-    root.erase("active_provider");
-    return media::portable_settings::write_settings_profile_json(root, err);
+    return mutate_settings_root(
+        "save_providers",
+        [&](json& root, std::string&) {
+            json jp = json::object();
+            for (const auto& kv : providers) {
+                json row = json::object();
+                if (!kv.second.api_key.empty()) row["api_key"] = kv.second.api_key;
+                if (!kv.second.base_url.empty()) row["base_url"] = kv.second.base_url;
+                if (!kv.second.default_model.empty()) row["default_model"] = kv.second.default_model;
+                jp[kv.first] = std::move(row);
+            }
+            root["providers"] = std::move(jp);
+            root.erase("active_provider");
+            return true;
+        },
+        err);
 }
 
 bool load_chat_provider(ChatProviderSettings& out, std::string& err)
@@ -371,13 +382,13 @@ bool load_chat_provider(ChatProviderSettings& out, std::string& err)
 
 bool save_chat_provider(const ChatProviderSettings& s, std::string& err)
 {
-    json root;
-    if (!media::portable_settings::read_settings_profile_json(root, err))
-        return false;
-    if (!root.is_object())
-        root = json::object();
-    root["chat"] = media::settings_schema::chat_provider_settings_json(s);
-    return media::portable_settings::write_settings_profile_json(root, err);
+    return mutate_settings_root(
+        "save_chat_provider",
+        [&](json& root, std::string&) {
+            root["chat"] = media::settings_schema::chat_provider_settings_json(s);
+            return true;
+        },
+        err);
 }
 
 bool load_bookmarks(std::vector<BookmarkItem>& out, std::string& err)
