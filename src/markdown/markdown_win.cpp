@@ -1,5 +1,5 @@
-#if !defined(_WIN32)
-#error markdown_win.cpp loads anydoc.dll and is Windows-only. Android uses its own loader.
+#if defined(__ANDROID__)
+#error markdown_win.cpp links the host anydoc library. Android uses markdown_android.cpp.
 #endif
 
 #include "markdown/markdown.hpp"

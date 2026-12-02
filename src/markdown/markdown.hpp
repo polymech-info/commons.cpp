@@ -2,9 +2,9 @@
 
 // Document to Markdown. Callers share this result type.
 //
-// Windows loads anydoc.dll from markdown_win.cpp. That file is compiled into
-// the host image when FEATURE_COMMAND_MARKDOWN is on. It is not part of
-// pm-commons-lib. Android does not compile it: the phone has its own loader.
+// markdown_win.cpp links anydoc (anydoc.dll / libanydoc.so) into the host image
+// when FEATURE_COMMAND_MARKDOWN is on. It is not part of pm-commons-lib.
+// Android does not compile it: the phone has its own loader.
 
 #include <cstddef>
 #include <cstdint>

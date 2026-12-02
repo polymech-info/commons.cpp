@@ -10,6 +10,8 @@
 #include <system_error>
 #include <vector>
 
+#include "string/string_utils.hpp"
+
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -19,7 +21,6 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
-#include "string/string_utils.hpp"
 #endif
 
 namespace media {
