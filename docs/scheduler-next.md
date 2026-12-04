@@ -8,10 +8,17 @@ LLM `AgentScheduler`, and it is not `AppTaskManager`.
 
 ## Current status
 
-**Engine, host, and shared Schedule card are in tree.** Next real hole is
-stale claim/lease/child reconcile at startup. Parked: extracted Run options
-editor, DayPicker localization, Settings RPC wiring on the native side,
-cron/DST, and Linux/macOS daemon hosts.
+**Engine, host, and shared Schedule card are in tree.** That engine runs on
+desktop and CLI only, and it only fires custom commands. The engine lives in
+commons. The phone schedule screen now lists LLM tasks and sync commands
+together. A folder action writes a `cliCommand` `sync` into
+`<profile>/scheduler/commands.json`. Pause, resume, and stop are per row.
+The copy on the phone is a local newer-file walk (`FolderSync`), not
+`run_transfer` yet. The engine still ignores `timezone` on desktop.
+The command-scheduler
+hole that remains is stale claim/lease/child reconcile at startup. Parked:
+extracted Run options editor, DayPicker localization, Settings RPC wiring on
+the native side, cron/DST, and Linux/macOS daemon hosts.
 
 Shipped:
 
@@ -19,14 +26,14 @@ Shipped:
 |---|---|
 | `FEATURE_SCHEDULER` default ON | `CMakeLists.txt`, `CMakePresets.json` |
 | Compile defs on GUI + CLI | `FEATURE_SCHEDULER=$<BOOL:...>` |
-| Constructible `SchedulerEngine` | `src/tasks/scheduler_engine.*` |
-| Atomic file store | `src/tasks/scheduler_store.*` → `media::runtime_settings::scheduler_state_path()` (`<config_dir>/run-ipc/scheduler/state.json`) |
+| Constructible `SchedulerEngine` | `packages/commons.cpp/src/tasks/scheduler_engine.*` |
+| Atomic file store | `packages/commons.cpp/src/tasks/scheduler_store.*` → `media::runtime_settings::scheduler_state_path()` (`<config_dir>/run-ipc/scheduler/state.json`) |
 | Command-document compile | `once`, `interval`, `daily`, `weekly`, `monthly` (UTC) |
-| Router + file leases | `src/tasks/scheduler_router.*`, `scheduler_lease.*` |
-| Win32/POSIX leader lock | `scheduler_platform_win32.cpp` / `_posix.cpp` (no Windows types in headers) |
+| Router + file leases | Host `src/tasks/scheduler_router.*`. Lease `packages/commons.cpp/src/tasks/scheduler_lease.*` |
+| Win32/POSIX leader lock | `packages/commons.cpp/src/tasks/scheduler_platform_win32.cpp` / `_posix.cpp` (no Windows types in headers) |
 | CLI verbs | `compile/next/tick/run-now/reload/notify/status/pause/resume/paths/lock/serve` (status payloads include command label, action summary, XBlox path/context) |
 | Isolated smoke harness | `tests/scheduler/test-scheduler-smoke.mjs` |
-| Cooperative claim | `src/tasks/scheduler_claim.*` → `media::runtime_settings::scheduler_claim_path()` (`claim.json`) |
+| Cooperative claim | `packages/commons.cpp/src/tasks/scheduler_claim.*` → `media::runtime_settings::scheduler_claim_path()` (`claim.json`) |
 | UI scheduler host | `CMainFrame` prio 100; daemon/`scheduler serve` prio 10; one OS lock |
 | App commands | `schedulerstart` / `schedulerstop` / `schedulerpause` |
 | Interval catch-up | one collapsed due slot per wake; no missed-slot backlog |
@@ -69,7 +76,175 @@ and IPC `scheduler_pause` / `scheduler_resume` / `scheduler_run_now`.
 Not shipped yet: stale claim/lease/child reconcile at startup, cron
 execution, DST/clock-change, extracted shared Run options editor, DayPicker
 locale/dir tests, native Settings scheduler RPC handlers, process-tree stop /
-`Cancelled`, Linux/macOS daemon hosts.
+`Cancelled`, Linux/macOS daemon hosts, and a phone host for a scheduled
+`sync` command.
+
+## Next
+
+Desktop time triggers and the phone schedule are two different runners.
+Neither one can schedule a VFS sync.
+
+| Runner | Where it runs | What a due item does |
+|---|---|---|
+| `SchedulerEngine` (`pm::tasks`) | `tanit` and `tanit-cli` only. Sources are `_PM_SCHEDULER_CORE_SOURCES` on `MEDIA_TARGET_PM_IMAGE` | Compiles `triggers.schedules` from the custom-command document. `TargetKind` is `Command` or `Pipeline`. `SchedulerRouter` spawns `externalCommand`, `cliCommand`, or XBlox |
+| `AgentScheduler` (`media::llm::agent`) | Desktop agent and the phone. Phone gate is `FEATURE_SCHEDULER_TOOL` | `schedule_at`, `schedule_in`, `schedule_every`, `schedule_cancel`, `schedule_list`. Files are `files/tanit-profile/schedules/<id>.json`. A tick is an agent turn, a notification, or a named tool |
+
+`FEATURE_SCHEDULER=1` in `cmake/android-chat-features.cmake` does not compile
+`scheduler_engine.cpp` into the APK. `ScheduleHost` reads
+`nativeScheduleWakeup`, then arms one WorkManager job (`tanit-schedule`), a
+reminder alarm, and a short-delay catch-up alarm. `ScheduleWorker` and
+`ScheduleCatchUpReceiver` call `nativeRunScheduled`. `ScheduleReminderReceiver`
+calls `nativeRunDue`. All three enter `run_due`. `ScheduleControlRow` cancels
+those LLM tasks. `TanitApp.Schedule` is parked (`onHome = false`, detail
+"Reminders and agent tasks").
+
+`docs/android/scheduler-android.md` still lists notifications and
+process-dead alarms as open. The Kotlin host already posts reminders and arms
+`AlarmManager`. Those wakes still only run the LLM store.
+
+`tanit-cli sync` is not a scheduler target. One-way is
+`pm::vfs::ops::run_transfer`. Two-way is `pm::vfs::ops::run_two_way`
+(`packages/vfs.cpp/src/client/ops/twoway.cpp`). A run journal is one shot
+under `config_dir/vfs/sync/<task-id>/`. The pair archive survives under
+`config_dir/vfs/sync-pairs/<pair-id>/`. The phone node compiles
+`store.cpp`, `config.cpp`, and `native_posix.cpp` only
+(`tanit_node_phone`). It does not compile the transfer or two-way units.
+
+`pm::vfs::TaskService` (`packages/vfs.cpp/src/tasks.cpp`) waits on an
+in-memory copy conflict. It is not this scheduler. `AppTaskManager` stays the
+UI `at_boot` / `when_idle` adapter.
+
+### 1. Move the engine into commons
+
+This is an area of `packages/commons.cpp`, not a new package and not a new
+CLI. `scheduler` verbs stay on `tanit-cli`. Follow the extract-package rules:
+the commons glob compiles every `src/*.cpp`, the same `.cpp` on the glob and
+on the exe is `LNK2005`, and a moved file does not include `src/` or call the
+no-argument `get_config_dir()`.
+
+Move, then delete the `src/tasks` copies. No forwarding header under `src/`.
+
+| Move into `packages/commons.cpp/src/tasks/` | Stays on the host |
+|---|---|
+| `scheduler_types.hpp`, `scheduler_engine.*`, `scheduler_store.*`, `scheduler_claim.*`, `scheduler_lease.*`, `scheduler_describe.*` | `scheduler_router.*` (process spawn, command document, app-command hook) |
+| `scheduler_platform.hpp`, `scheduler_platform_win32.cpp`, `scheduler_platform_posix.cpp` | `scheduler_host.*` (leader, command-document watch, IPC) |
+| Callers include `tasks/scheduler_engine.hpp` | `src/cli/pm_image_cmd_scheduler.cpp` |
+| | `app_task*`, `startup_manifests`, `search_index_cleanup`, `ipc_prune`, `service_launch` |
+| | `AgentScheduler`, `SchedulerTools`, `files/tanit-profile/schedules` |
+
+- [x] Move the rows above. Path layout is `tasks/scheduler_paths.hpp`
+  (`<config_dir>/run-ipc/scheduler`). `settings_runtime.cpp` forwards the
+  no-argument helpers through that header, so the moved files do not include
+  the settings runtime. Describe includes `commands/command_variables.hpp`.
+  Store, claim, and lease take `config_dir`. `FileScheduleStateStore` already
+  takes a path.
+- [x] Drop the moved paths from `_PM_SCHEDULER_CORE_SOURCES`. The exe keeps
+  `scheduler_router.cpp`, `scheduler_host.cpp`, and
+  `pm_image_cmd_scheduler.cpp`. `tanit-cli` reuses that list.
+- [x] Exclude the other platform unit with an end anchor
+  (`scheduler_platform_win32\.cpp$` / `scheduler_platform_posix\.cpp$`), same
+  as `file_watcher`. Each unit `#error`s on the wrong platform. Headers stay
+  free of `windows.h`.
+- [x] No `FEATURE_SCHEDULER` ifdef inside a moved translation unit. The CLI
+  verbs and the Settings card keep the flag.
+- [ ] The APK does not link `pm-commons-lib`. List the moved units on the JNI
+  target the way `pm_core` lists `glob_paths.cpp`. Use the POSIX lock unit.
+  Do not compile `scheduler_router.cpp` or `scheduler_host.cpp` into the APK.
+- [x] `namespace pm::tasks` stayed. A phone host constructs `SchedulerEngine`
+  with an injected clock, store, and sink. No `Scheduler::instance()`.
+
+### 2. One schedule list, commands underneath
+
+LLM tasks and batch commands share `ScheduleActivity`. Sync is the first
+command. Resize, translate, and transcript are later rows in the same phone
+dispatch table, each a `cliCommand` on this engine. `TargetKind` stays
+`Command`. The LLM store stays `files/tanit-profile/schedules`. A prompt that
+tells the model to copy files is not a sync.
+
+`ScheduleActivity` today reads only that LLM store. Waiting is `enabled`.
+Past is everything else. Remove disables a waiting task. Delete erases a past
+one. `ScheduleControlRow` in chat stays the LLM shortcut. It does not become
+the list.
+
+The file manager is where a sync is created. `FileBrowserActivity` has no
+sync sheet. Folder actions still come from `open_actions_json` in
+`src/android/pm_android_open.cpp`. A new id there, then one host sheet. No
+second action list in Kotlin.
+
+Desktop already runs a scheduled command: `SchedulerRouter` spawns
+`tanit-cli`. The phone does not compile that router. It does not compile the
+engine yet either. `CommandSchedules` reads the same command document and
+`FolderSync` copies the folder. `sync` will call `run_transfer` or
+`run_two_way` once those units link.
+
+Daily times in the engine are UTC (`gmtime` / `timegm`). `timezone` is stored
+and not applied. The phone sheet still offers Every evening: that row's next
+time comes from `ScheduleClock` in the device IANA zone (a gap moves to the
+next valid instant). Desktop `daily` does not, until the engine honors
+`timezone`.
+
+#### File manager
+
+- [x] Add a folder action `sync` to `open_actions_json` for a directory row.
+  The host sheet in `FileBrowserActivity` asks for the other local folder,
+  then Now, Later (one hour), or Every evening. Two-way is not on the sheet.
+- [ ] Now runs `run_transfer` or `run_two_way` immediately and still inserts a
+  row so Stop can see it. Later is `once` at the picked time. Every evening
+  is `daily` at a local evening hour with `timezone` set to the device zone.
+  Today the phone inserts the row and copies with `FolderSync` (newer files,
+  no deletes). Linking `transfer.cpp` / `twoway.cpp` is still open.
+- [ ] The sheet writes one command, `cliCommand` `sync`, plus one schedule.
+  One-way args are the endpoints `sync` already accepts. Two-way args are
+  `--two-way` and two local folders. The argv has no `--ui`. Link
+  `client/ops/transfer.cpp`, `twoway.cpp`, `reconcile.cpp`,
+  `pair_archive.cpp`, `queue.cpp`, and `copy.cpp` into the APK. Leave SSH
+  and FTP client units off the phone. `run_two_way` still refuses `://`.
+  The document is written (`--src`, `--dst`, no `--ui`, no `--two-way`) at
+  `<profile>/scheduler/commands.json`. The vfs units are not on the APK yet.
+- [ ] Honor `ScheduleDefinition.timezone` for `daily` (the device IANA zone).
+  A gap in that zone runs at the next valid local instant. The phone row
+  already uses `ScheduleClock` for that. The engine compile still stores
+  `timezone` and does not apply it.
+
+#### Schedule screen
+
+- [x] `ScheduleActivity` lists LLM tasks and scheduled commands in one
+  `schedule_list`. A command row shows the verb, the two folders, the next
+  time, and the last status (`complete`, `failed`, running). Waiting, Paused,
+  and Past stay three groups. A paused command is not Past. Conflict counts
+  wait on `run_transfer`.
+- [x] Pause sets that schedule `enabled` false and leaves the command. Resume
+  sets it true. Both re-arm `ScheduleHost`. This is per row. The engine's
+  whole-scheduler `paused` flag stays the desktop pause verb.
+- [x] Stop cancels the in-flight copy between files and disables the schedule.
+  Now, with no later fire, leaves the list after stop. Later and every evening
+  stay under Paused until Resume or a delete. Process-tree stop on the desktop
+  is still the open item in Implementation TODOs.
+- [x] An LLM row keeps today's Remove and Delete. Pause and Resume on an LLM
+  row are not on this screen yet. The chat row still only cancels.
+
+#### Wake and dispatch
+
+- [ ] Phone: construct `SchedulerEngine` on the profile command document. The
+  dispatch table is `sync` first. An unknown `cliCommand` is a skip.
+  `CommandSchedules` is the phone reader until that engine is on the APK.
+- [x] `ScheduleHost` stays one WorkManager job, one reminder alarm, one
+  catch-up alarm, and boot re-arm. The wakeup is the sooner of the next LLM
+  task and the next command occurrence. A due command runs `FolderSync`. A
+  due LLM task still calls `run_due`. An interval under `SHORT_WORK_MS`
+  (15 minutes) runs while the process is up.
+- [ ] Desktop router is unchanged. Overlap `skip` while that command's lease
+  is held. CLI exit 2 (conflicts, no I/O failure) is a finished occurrence
+  and the row shows the conflict count.
+- [x] Rewrite the Open list in `docs/android/scheduler-android.md` so it
+  matches `ScheduleHost` and `ScheduleActivity`, including that both LLM
+  tasks and command rows belong on that screen.
+
+Leave the LLM tools, their store, and their chat transcript in
+`packages/llm.cpp`. Resize, translate, and transcript wait until sync rows
+pause, resume, and stop on this screen. Stale claim/lease/child reconcile,
+cron, DST beyond the daily zone above, and Linux/macOS daemon hosts stay in
+[Implementation TODOs](#implementation-todos).
 
 ## Scope and ownership
 
@@ -1965,7 +2140,9 @@ Before implementation is considered complete:
 ## Deferred decisions
 
 - Whether command schedules and LLM schedules eventually share one UI. Their
-  execution stores and ownership remain separate for this implementation.
+  execution stores and ownership remain separate. A scheduled sync is a
+  custom command (`cliCommand` `sync`) on this engine. It does not join the
+  LLM task store.
 - Whether cron export/import preserves the structured schedule exactly.
 - Whether Windows autostart migrates from Run to Task Scheduler.
 - Whether Linux/macOS global hotkeys and tray UI ship with the first scheduler

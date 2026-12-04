@@ -1,5 +1,6 @@
 #include "settings/settings_runtime.hpp"
 #include "fs/path_sanitizer.hpp"
+#include "tasks/scheduler_paths.hpp"
 #include "ui_defaults.hpp"
 
 #include "settings/chat_settings_schema.hpp"
@@ -414,80 +415,55 @@ std::filesystem::path default_logging_dir() {
     return dir;
 }
 
-namespace {
-
-std::string sanitize_scheduler_id(std::string_view id)
-{
-    std::string out;
-    out.reserve(id.size());
-    for (unsigned char c : id) {
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-            || c == '.' || c == '-')
-            out.push_back(static_cast<char>(c));
-        else
-            out.push_back('_');
-    }
-    if (out.empty())
-        out = "command";
-    return out;
-}
-
-fs::path scheduler_dir_for(const fs::path& config_dir)
-{
-    return config_dir / "run-ipc" / "scheduler";
-}
-
-} // namespace
-
 std::filesystem::path scheduler_dir(const std::filesystem::path& config_dir)
 {
-    return scheduler_dir_for(config_dir);
+    return pm::tasks::scheduler_dir(config_dir);
 }
 
 std::filesystem::path scheduler_dir()
 {
-    return scheduler_dir_for(media::settings::get_config_dir());
+    return pm::tasks::scheduler_dir(media::settings::get_config_dir());
 }
 
 std::filesystem::path scheduler_state_path(const std::filesystem::path& config_dir)
 {
-    return scheduler_dir_for(config_dir) / "state.json";
+    return pm::tasks::scheduler_state_path(config_dir);
 }
 
 std::filesystem::path scheduler_state_path()
 {
-    return scheduler_state_path(media::settings::get_config_dir());
+    return pm::tasks::scheduler_state_path(media::settings::get_config_dir());
 }
 
 std::filesystem::path scheduler_leader_lock_path(const std::filesystem::path& config_dir)
 {
-    return scheduler_dir_for(config_dir) / "leader.lock";
+    return pm::tasks::scheduler_leader_lock_path(config_dir);
 }
 
 std::filesystem::path scheduler_leader_lock_path()
 {
-    return scheduler_leader_lock_path(media::settings::get_config_dir());
+    return pm::tasks::scheduler_leader_lock_path(media::settings::get_config_dir());
 }
 
 std::filesystem::path scheduler_claim_path(const std::filesystem::path& config_dir)
 {
-    return scheduler_dir_for(config_dir) / "claim.json";
+    return pm::tasks::scheduler_claim_path(config_dir);
 }
 
 std::filesystem::path scheduler_claim_path()
 {
-    return scheduler_claim_path(media::settings::get_config_dir());
+    return pm::tasks::scheduler_claim_path(media::settings::get_config_dir());
 }
 
 std::filesystem::path scheduler_command_lease_path(const std::filesystem::path& config_dir,
                                                    std::string_view command_id)
 {
-    return scheduler_dir_for(config_dir) / "leases" / (sanitize_scheduler_id(command_id) + ".lock");
+    return pm::tasks::scheduler_command_lease_path(config_dir, command_id);
 }
 
 std::filesystem::path scheduler_command_lease_path(std::string_view command_id)
 {
-    return scheduler_command_lease_path(media::settings::get_config_dir(), command_id);
+    return pm::tasks::scheduler_command_lease_path(media::settings::get_config_dir(), command_id);
 }
 
 void set_default_logging_dir_override(const std::filesystem::path& dir) {

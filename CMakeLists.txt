@@ -18,9 +18,11 @@ file(GLOB_RECURSE PM_COMMONS_SOURCES CONFIGURE_DEPENDS
 if(WIN32)
   list(FILTER PM_COMMONS_SOURCES EXCLUDE REGEX "[/\\\\]library_posix\\.cpp$")
   list(FILTER PM_COMMONS_SOURCES EXCLUDE REGEX "[/\\\\]file_watcher\\.cpp$")
+  list(FILTER PM_COMMONS_SOURCES EXCLUDE REGEX "[/\\\\]scheduler_platform_posix\\.cpp$")
 else()
   list(FILTER PM_COMMONS_SOURCES EXCLUDE REGEX "[/\\\\]library_win\\.cpp$")
   list(FILTER PM_COMMONS_SOURCES EXCLUDE REGEX "[/\\\\]file_watcher_win32\\.cpp$")
+  list(FILTER PM_COMMONS_SOURCES EXCLUDE REGEX "[/\\\\]scheduler_platform_win32\\.cpp$")
 endif()
 
 # Standalone Asio and FEATURE_COMMAND_IPC_NEXT live on the host image.
