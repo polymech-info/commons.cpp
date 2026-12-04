@@ -18,7 +18,8 @@ namespace media::fs {
 namespace {
 
 constexpr char k_magic[4] = {'T', 'N', 'J', '1'};
-constexpr std::uint16_t k_schema = 1;
+constexpr std::uint16_t k_schema = 2;
+constexpr std::uint16_t k_schema_legacy = 1;
 constexpr std::size_t k_header = 8;
 constexpr std::size_t k_max_payload = 8192;
 constexpr std::size_t k_max_path = 4096;
@@ -116,7 +117,7 @@ bool read_i64(const std::uint8_t*& p, const std::uint8_t* end, std::int64_t& v)
     return true;
 }
 
-bool read_side(const std::uint8_t*& p, const std::uint8_t* end, JournalSide& side)
+bool read_side(const std::uint8_t*& p, const std::uint8_t* end, JournalSide& side, std::uint16_t schema)
 {
     std::uint8_t flags = 0;
     if (!read_u8(p, end, flags) || !read_u64(p, end, side.size) || !read_i64(p, end, side.mtime))
@@ -124,6 +125,13 @@ bool read_side(const std::uint8_t*& p, const std::uint8_t* end, JournalSide& sid
     side.size_known = (flags & 1u) != 0;
     side.mtime_known = (flags & 2u) != 0;
     side.kind = static_cast<std::uint8_t>((flags >> 2) & 3u);
+    side.resolution_ns = 0;
+    if (schema >= k_schema) {
+        std::uint32_t resolution = 0;
+        if (!read_u32(p, end, resolution))
+            return false;
+        side.resolution_ns = resolution;
+    }
     return true;
 }
 
@@ -138,6 +146,7 @@ void append_side(std::string& out, const JournalSide& side)
     append_u8(out, flags);
     append_u64(out, side.size);
     append_i64(out, side.mtime);
+    append_u32(out, side.resolution_ns);
 }
 
 std::string frame_of(std::string payload)
@@ -181,7 +190,7 @@ struct Decoded {
     std::uint64_t run = 0;
 };
 
-bool decode_payload(const std::uint8_t* p, const std::uint8_t* end, Decoded& out)
+bool decode_payload(const std::uint8_t* p, const std::uint8_t* end, Decoded& out, std::uint16_t schema)
 {
     std::uint8_t op = 0;
     if (!read_u8(p, end, op) || !read_u64(p, end, out.seq))
@@ -200,7 +209,7 @@ bool decode_payload(const std::uint8_t* p, const std::uint8_t* end, Decoded& out
             return false;
         out.text.assign(reinterpret_cast<const char*>(p), n);
         p += n;
-        return read_side(p, end, out.src) && read_side(p, end, out.dst);
+        return read_side(p, end, out.src, schema) && read_side(p, end, out.dst, schema);
     }
     if (out.op == Op::Remove) {
         std::uint16_t n = 0;
@@ -548,12 +557,14 @@ bool Journal::load(JournalState& state, std::string& err, bool repair)
     }
     const auto* base = reinterpret_cast<const std::uint8_t*>(bytes.data());
     std::uint16_t schema = static_cast<std::uint16_t>(base[4] | (base[5] << 8));
-    if (schema != k_schema) {
+    if (schema != k_schema && schema != k_schema_legacy) {
         state.corrupt = true;
         err = "journal schema is not supported";
         return false;
     }
     state.ok = true;
+    state.schema = schema;
+    state.legacy_timestamps = schema == k_schema_legacy;
     state.next_seq = 1;
     std::size_t pos = k_header;
     std::size_t good = k_header;
@@ -596,7 +607,7 @@ bool Journal::load(JournalState& state, std::string& err, bool repair)
             return false;
         }
         Decoded row;
-        if (!decode_payload(payload, payload + len, row) || !apply_decoded(state, row, err)) {
+        if (!decode_payload(payload, payload + len, row, schema) || !apply_decoded(state, row, err)) {
             state.ok = false;
             state.corrupt = true;
             if (err.empty())
@@ -784,6 +795,41 @@ bool Journal::flush_unlocked(bool durable, std::string& err)
     return true;
 }
 
+bool Journal::reset_empty(std::string& err)
+{
+    std::lock_guard writing(write_mu_);
+    std::lock_guard lock(mu_);
+    if (!opened_) {
+        err = "journal is not open";
+        return false;
+    }
+    if (!truncate_file(file_, 0, err))
+        return false;
+    next_seq_ = 1;
+    stored_records_ = 0;
+    live_entries_ = 0;
+    pending_.clear();
+    pending_bytes_ = 0;
+    dirty_ = false;
+    return true;
+}
+
+bool Journal::discard_stored(std::string& err)
+{
+    std::lock_guard writing(write_mu_);
+    std::lock_guard lock(mu_);
+    if (!opened_) {
+        err = "journal is not open";
+        return false;
+    }
+    if (!truncate_file(file_, 0, err))
+        return false;
+    next_seq_ = 1;
+    stored_records_ = 0;
+    live_entries_ = 0;
+    return true;
+}
+
 bool Journal::needs_compact() const
 {
     std::lock_guard lock(mu_);
@@ -805,6 +851,10 @@ bool Journal::compact(std::string& err)
         return false;
     if (state.corrupt) {
         err = "journal is damaged";
+        return false;
+    }
+    if (state.legacy_timestamps) {
+        err = "journal timestamps are not portable";
         return false;
     }
     {
@@ -924,8 +974,10 @@ bool Journal::self_test(const std::filesystem::path& dir, std::string& err)
     src.size = 4096;
     src.mtime_known = true;
     src.mtime = 1796317000;
+    src.resolution_ns = 1'000'000;
     JournalSide dst = src;
     dst.mtime = 1796317100;
+    dst.resolution_ns = 100;
     journal.put("docs/a.pdf", src, dst);
     journal.put("docs/b.txt", src, dst);
     if (!journal.flush(true, err))
@@ -947,7 +999,10 @@ bool Journal::self_test(const std::filesystem::path& dir, std::string& err)
         err = "torn tail was not ignored";
         return false;
     }
-    if (state.entries["docs/a.pdf"].dst.mtime != 1796317100 || !state.entries["docs/a.pdf"].src.size_known) {
+    if (state.entries["docs/a.pdf"].dst.mtime != 1796317100 || !state.entries["docs/a.pdf"].src.size_known
+        || state.legacy_timestamps
+        || state.entries["docs/a.pdf"].src.resolution_ns != 1'000'000
+        || state.entries["docs/a.pdf"].dst.resolution_ns != 100) {
         err = "baseline fields did not replay";
         return false;
     }
@@ -983,6 +1038,64 @@ bool Journal::self_test(const std::filesystem::path& dir, std::string& err)
     if (broken.load(damaged, damage) || !damaged.corrupt) {
         err = "a damaged middle record was accepted";
         return false;
+    }
+    {
+        const auto legacy_path = dir / "legacy-tnj1.bin";
+        std::filesystem::remove(legacy_path, ec);
+        JournalSide raw;
+        raw.size_known = true;
+        raw.size = 4;
+        raw.mtime_known = true;
+        raw.mtime = 12345;
+        std::string payload;
+        append_u8(payload, static_cast<std::uint8_t>(Op::Init));
+        append_u64(payload, 1);
+        append_u32(payload, 1);
+        append_u16(payload, 4);
+        payload.append("pair");
+        std::string put;
+        append_u8(put, static_cast<std::uint8_t>(Op::Put));
+        append_u64(put, 2);
+        append_u16(put, 5);
+        put.append("a.jpg");
+        auto append_v1 = [](std::string& out, const JournalSide& side) {
+            std::uint8_t flags = 0;
+            if (side.size_known)
+                flags |= 1u;
+            if (side.mtime_known)
+                flags |= 2u;
+            append_u8(out, flags);
+            append_u64(out, side.size);
+            append_i64(out, side.mtime);
+        };
+        append_v1(put, raw);
+        append_v1(put, raw);
+        std::string bytes;
+        bytes.append(k_magic, 4);
+        append_u16(bytes, k_schema_legacy);
+        append_u16(bytes, 0);
+        bytes.append(frame_of(std::move(payload)));
+        bytes.append(frame_of(std::move(put)));
+        if (!write_all_new(legacy_path, bytes, err))
+            return false;
+        Journal old;
+        old.open(legacy_path, "pair", 1);
+        JournalState old_state;
+        if (!old.load(old_state, err) || !old_state.legacy_timestamps || old_state.schema != k_schema_legacy) {
+            err = "a schema 1 archive was not kept as a legacy baseline";
+            return false;
+        }
+        const auto found = old_state.entries.find("a.jpg");
+        if (found == old_state.entries.end() || found->second.src.mtime != 12345
+            || found->second.src.resolution_ns != 0) {
+            err = "a schema 1 time was reinterpreted";
+            return false;
+        }
+        if (old.compact(err)) {
+            err = "a legacy archive was rewritten as unix time";
+            return false;
+        }
+        err.clear();
     }
     return true;
 }

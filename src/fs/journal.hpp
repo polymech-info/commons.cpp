@@ -17,7 +17,11 @@ struct JournalSide {
     bool size_known = false;
     std::uint64_t size = 0;
     bool mtime_known = false;
+    /// Schema 2 stores Unix nanoseconds. Schema 1 stored raw filesystem-clock
+    /// ticks and must not be read as Unix time.
     std::int64_t mtime = 0;
+    /// Precision of `mtime` in nanoseconds. Schema 1 leaves this 0.
+    std::uint32_t resolution_ns = 0;
     /// 0 file, 1 directory, 2 link, 3 other. Older records leave this 0.
     std::uint8_t kind = 0;
 };
@@ -38,6 +42,10 @@ struct JournalState {
     std::uint32_t epoch = 1;
     std::string task;
     std::uint64_t next_seq = 1;
+    /// 1 is the raw filesystem-clock journal. 2 stores Unix nanoseconds.
+    std::uint16_t schema = 0;
+    /// True when `schema` is 1. Those mtimes are not Unix nanoseconds.
+    bool legacy_timestamps = false;
     std::map<std::string, JournalBaseline> entries;
 };
 
@@ -72,6 +80,14 @@ public:
     /// Append the pending batch. `durable` asks the OS to flush the file.
     /// On a short write the torn bytes are cut back and the records stay pending.
     bool flush(bool durable, std::string& err);
+
+    /// Drop the file contents and the next sequence so the following flush
+    /// writes the current schema. The caller keeps any backup of the old bytes.
+    bool reset_empty(std::string& err);
+
+    /// Truncate the file and keep records queued since it was opened.
+    /// The next flush writes those records in the current schema.
+    bool discard_stored(std::string& err);
 
     /// True when the file is large and most of its records have been replaced.
     bool needs_compact() const;
