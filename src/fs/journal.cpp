@@ -123,6 +123,7 @@ bool read_side(const std::uint8_t*& p, const std::uint8_t* end, JournalSide& sid
         return false;
     side.size_known = (flags & 1u) != 0;
     side.mtime_known = (flags & 2u) != 0;
+    side.kind = static_cast<std::uint8_t>((flags >> 2) & 3u);
     return true;
 }
 
@@ -133,6 +134,7 @@ void append_side(std::string& out, const JournalSide& side)
         flags |= 1u;
     if (side.mtime_known)
         flags |= 2u;
+    flags = static_cast<std::uint8_t>(flags | ((side.kind & 3u) << 2));
     append_u8(out, flags);
     append_u64(out, side.size);
     append_i64(out, side.mtime);
@@ -524,7 +526,7 @@ void Journal::push_op(PendingOp op)
     dirty_ = true;
 }
 
-bool Journal::load(JournalState& state, std::string& err)
+bool Journal::load(JournalState& state, std::string& err, bool repair)
 {
     std::lock_guard lock(mu_);
     state = {};
@@ -556,9 +558,18 @@ bool Journal::load(JournalState& state, std::string& err)
     std::size_t pos = k_header;
     std::size_t good = k_header;
     std::uint64_t records = 0;
+    const auto cut_tail = [&]() {
+        if (!repair) {
+            state.ok = false;
+            state.corrupt = true;
+            err = "journal record is damaged";
+            return false;
+        }
+        return truncate_file(file_, good, err);
+    };
     while (pos < bytes.size()) {
         if (bytes.size() - pos < 8) {
-            if (!truncate_file(file_, good, err))
+            if (!cut_tail())
                 return false;
             break;
         }
@@ -566,7 +577,7 @@ bool Journal::load(JournalState& state, std::string& err)
         const std::uint32_t len = static_cast<std::uint32_t>(p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24));
         const std::uint32_t sum = static_cast<std::uint32_t>(p[4] | (p[5] << 8) | (p[6] << 16) | (p[7] << 24));
         if (len == 0 || len > k_max_payload || bytes.size() - pos < 8ull + len) {
-            if (!truncate_file(file_, good, err))
+            if (!cut_tail())
                 return false;
             break;
         }
@@ -575,7 +586,7 @@ bool Journal::load(JournalState& state, std::string& err)
             // A short last frame can look like a bad check. Only the tail is
             // repaired. A bad check with more bytes after it is corruption.
             if (pos + 8ull + len == bytes.size()) {
-                if (!truncate_file(file_, good, err))
+                if (!cut_tail())
                     return false;
                 break;
             }

@@ -18,6 +18,8 @@ struct JournalSide {
     std::uint64_t size = 0;
     bool mtime_known = false;
     std::int64_t mtime = 0;
+    /// 0 file, 1 directory, 2 link, 3 other. Older records leave this 0.
+    std::uint8_t kind = 0;
 };
 
 struct JournalBaseline {
@@ -53,7 +55,8 @@ public:
     /// Read every complete record. Truncate a torn tail. A bad record that is
     /// not the tail sets `state.corrupt` and does not clear a previous baseline
     /// into an empty one for the caller to treat as "delete everything".
-    bool load(JournalState& state, std::string& err);
+    /// `repair` truncates a torn tail. A dry run passes false and leaves the file alone.
+    bool load(JournalState& state, std::string& err, bool repair = true);
 
     void put(std::string_view path, const JournalSide& src, const JournalSide& dst);
     void remove(std::string_view path);
