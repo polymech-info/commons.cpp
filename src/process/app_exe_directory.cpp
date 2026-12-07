@@ -235,7 +235,9 @@ bool run_reg_breakaway(const std::wstring& args)
     return code == 0;
 }
 
-fs::path launchable_cli_for_chrome_host()
+} // namespace
+
+fs::path launchable_cli_executable()
 {
     const fs::path cli = exe_cli_executable();
     if (cli.empty())
@@ -252,15 +254,13 @@ fs::path launchable_cli_for_chrome_host()
     return alias;
 }
 
-} // namespace
-
 void publish_running_cli_for_chrome_host()
 {
     if (std::string_view(pm::brand::k_app_id_u8) != "tanit")
         return;
     if (command_line_is_agent_serve())
         return;
-    const fs::path cli = launchable_cli_for_chrome_host();
+    const fs::path cli = launchable_cli_executable();
     if (cli.empty() || !is_regular_file_path(cli))
         return;
     const std::wstring value = cli.wstring();

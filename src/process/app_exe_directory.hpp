@@ -18,6 +18,10 @@ POLYMECH_API std::filesystem::path exe_executable();
 POLYMECH_API std::filesystem::path exe_cli_executable();
 
 #if defined(_WIN32)
+/// CLI path suitable for Run entries and detached spawns. Store installs use
+/// the WindowsApps execution alias when the real path lives under WindowsApps.
+POLYMECH_API std::filesystem::path launchable_cli_executable();
+
 /// Write this process's CLI path to the Chrome native-messaging `cli` value.
 /// The host reads that value before PATH, so the last Tanit exe the user
 /// started is the one Chrome spawns. Agent `--serve` does not write (that
