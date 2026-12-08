@@ -26,6 +26,25 @@
 
 namespace media::strutil {
 
+/// Locale-independent ASCII fold (`A`–`Z` only). Not for Unicode filenames.
+[[nodiscard]] inline constexpr unsigned char ascii_fold(unsigned char c) noexcept
+{
+    return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c - 'A' + 'a') : c;
+}
+
+/// ASCII case-insensitive equality. Locale-independent (not `std::tolower`).
+[[nodiscard]] inline bool equals_ascii_ci(std::string_view a, std::string_view b) noexcept
+{
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (ascii_fold(static_cast<unsigned char>(a[i]))
+            != ascii_fold(static_cast<unsigned char>(b[i])))
+            return false;
+    }
+    return true;
+}
+
 /// ASCII case-insensitive prefix (`vfs://`, `SSH://`, `HTTP://`).
 /// The prefix is treated as ASCII; a non-ASCII code unit in `text` cannot match.
 [[nodiscard]] inline bool starts_with_ascii_ci(
@@ -35,11 +54,8 @@ namespace media::strutil {
     if (text.size() < prefix.size())
         return false;
     for (size_t i = 0; i < prefix.size(); ++i) {
-        const auto a = static_cast<unsigned char>(text[i]);
-        const auto b = static_cast<unsigned char>(prefix[i]);
-        const auto al = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a - 'A' + 'a') : a;
-        const auto bl = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b - 'A' + 'a') : b;
-        if (al != bl)
+        if (ascii_fold(static_cast<unsigned char>(text[i]))
+            != ascii_fold(static_cast<unsigned char>(prefix[i])))
             return false;
     }
     return true;
@@ -55,11 +71,8 @@ namespace media::strutil {
         const auto raw = static_cast<unsigned>(text[i]);
         if (raw > 127)
             return false;
-        const auto a = static_cast<unsigned char>(raw);
-        const auto b = static_cast<unsigned char>(prefix[i]);
-        const auto al = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a - 'A' + 'a') : a;
-        const auto bl = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b - 'A' + 'a') : b;
-        if (al != bl)
+        if (ascii_fold(static_cast<unsigned char>(raw))
+            != ascii_fold(static_cast<unsigned char>(prefix[i])))
             return false;
     }
     return true;
