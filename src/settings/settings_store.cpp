@@ -319,6 +319,20 @@ bool mutate_settings_root(const char* /*context*/, const SettingsRootMutator& mu
     return media::portable_settings::write_settings_profile_json(root, err);
 }
 
+bool edit_settings_at(const fs::path& profile_dir, const SettingsRootMutator& mutator, std::string& err)
+{
+    std::lock_guard<std::mutex> lock(settings_commit_mu());
+    err.clear();
+    json root;
+    if (!media::portable_settings::read_settings_at(profile_dir, root, err))
+        return false;
+    if (!root.is_object())
+        root = json::object();
+    if (!mutator(root, err))
+        return err.empty();
+    return media::portable_settings::write_settings_at(profile_dir, root, err);
+}
+
 bool save_subtree(const std::string& key, const json& value, std::string& err)
 {
     return mutate_settings_root(
@@ -415,6 +429,8 @@ bool load_bookmarks(std::vector<BookmarkItem>& out, std::string& err)
             item.node_kind = el["node_kind"].get<std::string>();
         if (el.contains("label") && el["label"].is_string())
             item.label = el["label"].get<std::string>();
+        if (el.contains("mount") && el["mount"].is_string())
+            item.mount = el["mount"].get<std::string>();
         if (el.contains("searchable") && el["searchable"].is_boolean())
             item.searchable = el["searchable"].get<bool>();
         if (el.contains("share") && el["share"].is_boolean())
@@ -435,6 +451,8 @@ bool save_bookmarks(const std::vector<BookmarkItem>& items, std::string& err)
             row["node_kind"] = item.node_kind;
         if (!item.label.empty())
             row["label"] = item.label;
+        if (!item.mount.empty())
+            row["mount"] = item.mount;
         row["searchable"] = item.searchable;
         row["share"] = item.share;
         arr.push_back(std::move(row));

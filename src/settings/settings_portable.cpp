@@ -7,6 +7,7 @@
 #include <sodium.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cctype>
 #include <cstring>
 #include <cstdlib>
@@ -21,6 +22,11 @@
 
 #if defined(_WIN32)
 #include "win/settings_store.hpp"
+#include <io.h>
+#include <stdio.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -353,6 +359,117 @@ fs::path settings_pixelwiz_profile_dir() {
 
 bool read_settings_profile_json(json& out, std::string& err) {
     return detail::read_root(out, err);
+}
+
+bool read_settings_at(const fs::path& profile_dir, json& out, std::string& err) {
+    out = json::object();
+    err.clear();
+    const fs::path path = profile_dir / "settings.json";
+    std::error_code ec;
+    if (!fs::exists(path, ec)) {
+        if (ec) {
+            err = "shared folders could not be read";
+            return false;
+        }
+        return true;
+    }
+    std::vector<unsigned char> raw;
+    if (!detail::read_file_bytes(path, raw)) {
+        err = "shared folders could not be read";
+        return false;
+    }
+    std::string text;
+    if (!detail::decode_settings_raw_bytes(path, raw, text, err))
+        return false;
+    if (text.empty())
+        return true;
+    out = json::parse(text, nullptr, false);
+    if (!out.is_object()) {
+        err = "shared folders could not be read";
+        return false;
+    }
+    return true;
+}
+
+namespace {
+
+bool replace_file_bytes(const fs::path& dest, const unsigned char* data, size_t len, std::string& err) {
+    const fs::path tmp = dest.parent_path() / (dest.filename().string() + ".part");
+    std::error_code ec;
+    fs::remove(tmp, ec);
+#if defined(_WIN32)
+    FILE* out = nullptr;
+    if (_wfopen_s(&out, tmp.c_str(), L"wb") != 0 || out == nullptr) {
+        err = "could not save settings";
+        return false;
+    }
+    if (len > 0 && fwrite(data, 1, len, out) != len) {
+        fclose(out);
+        fs::remove(tmp, ec);
+        err = "could not save settings";
+        return false;
+    }
+    fflush(out);
+    _commit(_fileno(out));
+    fclose(out);
+    fs::remove(dest, ec);
+#else
+    const int fd = ::open(tmp.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        err = "could not save settings";
+        return false;
+    }
+    size_t wrote = 0;
+    while (wrote < len) {
+        const ssize_t n = ::write(fd, data + wrote, len - wrote);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            ::close(fd);
+            fs::remove(tmp, ec);
+            err = "could not save settings";
+            return false;
+        }
+        wrote += static_cast<size_t>(n);
+    }
+    ::fsync(fd);
+    ::close(fd);
+#endif
+    fs::rename(tmp, dest, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        err = "could not save settings";
+        return false;
+    }
+#if !defined(_WIN32)
+    const int dirfd = ::open(dest.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dirfd >= 0) {
+        ::fsync(dirfd);
+        ::close(dirfd);
+    }
+#endif
+    return true;
+}
+
+} // namespace
+
+bool write_settings_at(const fs::path& profile_dir, const json& root, std::string& err) {
+    err.clear();
+    if (!root.is_object()) {
+        err = "settings JSON root must be an object";
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(profile_dir, ec);
+    if (ec) {
+        err = "could not save settings";
+        return false;
+    }
+    const fs::path path = profile_dir / "settings.json";
+    std::vector<unsigned char> blob;
+    if (!detail::encrypt_settings_blob(path, root.dump(2), blob, err))
+        return false;
+    return replace_file_bytes(path, blob.data(), blob.size(), err);
 }
 
 // Always reads from the profile (not cwd) — used by export and import operations.

@@ -25,6 +25,7 @@ struct BookmarkItem {
     std::string node_kind;
     std::string path;
     std::string label;
+    std::string mount;
     bool searchable = true;
     bool share = false;
 };

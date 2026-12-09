@@ -999,6 +999,7 @@ bool load_bookmarks(std::vector<BookmarkItem>& out, std::string& err)
         item.node_kind = row.node_kind;
         item.path = row.path;
         item.label = row.label;
+        item.mount = row.mount;
         item.searchable = row.searchable;
         item.share = row.share;
         out.push_back(std::move(item));
@@ -1016,6 +1017,7 @@ bool save_bookmarks(const std::vector<BookmarkItem>& in, std::string& err)
         item.node_kind = row.node_kind;
         item.path = row.path;
         item.label = row.label;
+        item.mount = row.mount;
         item.searchable = row.searchable;
         item.share = row.share;
         settings_rows.push_back(std::move(item));

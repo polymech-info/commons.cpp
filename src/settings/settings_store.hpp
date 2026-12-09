@@ -100,6 +100,8 @@ struct BookmarkItem {
     std::string node_kind;
     std::string path;
     std::string label;
+    /// Stable mount id. Empty means the host still derives one from the label.
+    std::string mount;
     bool searchable = true;
     bool share = false;
 };
@@ -113,6 +115,10 @@ struct VisitedFileEntry {
 POLYMECH_API bool load_subtree(const std::string& key, nlohmann::json& out, std::string& err);
 using SettingsRootMutator = std::function<bool(nlohmann::json& root, std::string& err)>;
 bool mutate_settings_root(const char* context, const SettingsRootMutator& mutator, std::string& err);
+/// Read-modify-write of one profile. The mutator runs under the settings lock.
+/// False with an empty error leaves the file as it was and counts as success.
+bool edit_settings_at(const std::filesystem::path& profile_dir, const SettingsRootMutator& mutator,
+                      std::string& err);
 bool save_subtree(const std::string& key, const nlohmann::json& value, std::string& err);
 bool merge_subtree_object(const std::string& key, const nlohmann::json& fields, std::string& err);
 

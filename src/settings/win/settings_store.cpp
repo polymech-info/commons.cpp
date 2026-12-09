@@ -3332,6 +3332,8 @@ bool json_to_bookmark_item(const json& o, BookmarkItem& out)
         out.node_kind = o["node_kind"].get<std::string>();
     if (o.contains("label") && o["label"].is_string())
         out.label = o["label"].get<std::string>();
+    if (o.contains("mount") && o["mount"].is_string())
+        out.mount = o["mount"].get<std::string>();
     if (o.contains("searchable") && o["searchable"].is_boolean())
         out.searchable = o["searchable"].get<bool>();
     if (o.contains("share") && o["share"].is_boolean())
@@ -3460,6 +3462,8 @@ bool save_bookmarks(const std::vector<BookmarkItem>& items, std::string& err)
             o["node_kind"] = b.node_kind;
         if (!b.label.empty())
             o["label"] = b.label;
+        if (!b.mount.empty())
+            o["mount"] = b.mount;
         o["searchable"] = b.searchable;
         o["share"] = b.share;
         arr.push_back(std::move(o));

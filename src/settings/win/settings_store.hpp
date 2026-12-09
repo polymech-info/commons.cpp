@@ -346,6 +346,7 @@ struct BookmarkItem {
     std::string node_kind; ///< For `kind=="node"`: folder | vfs | mtp | ssh | ftp.
     std::string path;      ///< UTF-8 filesystem path or remote URI.
     std::string label;     ///< Optional display label override.
+    std::string mount;     ///< Stable shared-folder id. Empty keeps the label-derived name.
     /// Folder bookmarks included in chat/search roots. Missing JSON means on.
     bool searchable = true;
     /// Local folder served as `vfs://desktop/<name>`. Missing JSON means off.

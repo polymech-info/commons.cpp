@@ -38,6 +38,10 @@ std::filesystem::path settings_pixelwiz_profile_json_path();
 std::filesystem::path settings_pixelwiz_profile_dir();
 /// Read path: cwd/settings.json first, then profile (for normal loads).
 bool read_settings_profile_json(nlohmann::json& out, std::string& err);
+/// Read `profile_dir/settings.json`, plaintext or encrypted. A missing file is an empty object.
+bool read_settings_at(const std::filesystem::path& profile_dir, nlohmann::json& out, std::string& err);
+/// Encrypt and replace `profile_dir/settings.json`. Other keys in @p root are kept by the caller.
+bool write_settings_at(const std::filesystem::path& profile_dir, const nlohmann::json& root, std::string& err);
 /// Read from profile only — used by export/import, never picks up cwd.
 bool read_profile_direct(nlohmann::json& out, std::string& err);
 bool write_settings_profile_json(const nlohmann::json& root, std::string& err);
