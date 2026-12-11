@@ -1018,5 +1018,71 @@ bool send_action(const InstanceDescriptor& desc,
     }
 }
 
+bool post_action(const InstanceDescriptor& desc,
+                 const std::string&        action,
+                 const nlohmann::json&     extra,
+                 std::string&              err,
+                 int                       timeout_ms)
+{
+    try {
+        asio::io_context io;
+
+#if defined(_WIN32)
+        const uint16_t port = static_cast<uint16_t>(std::stoul(desc.endpoint));
+        asio::ip::tcp::socket sock(io);
+        sock.connect(
+            asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), port));
+        sock.set_option(asio::ip::tcp::no_delay(true));
+        if (timeout_ms > 0) {
+            const DWORD tv = static_cast<DWORD>(timeout_ms);
+            ::setsockopt(sock.native_handle(), SOL_SOCKET, SO_RCVTIMEO,
+                         reinterpret_cast<const char*>(&tv), sizeof(tv));
+            ::setsockopt(sock.native_handle(), SOL_SOCKET, SO_SNDTIMEO,
+                         reinterpret_cast<const char*>(&tv), sizeof(tv));
+        }
+#else
+        asio::local::stream_protocol::socket sock(io);
+        sock.connect(asio::local::stream_protocol::endpoint(desc.endpoint));
+        if (timeout_ms > 0) {
+            struct timeval tv{};
+            tv.tv_sec  = timeout_ms / 1000;
+            tv.tv_usec = (timeout_ms % 1000) * 1000;
+            ::setsockopt(sock.native_handle(), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            ::setsockopt(sock.native_handle(), SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        }
+#endif
+        asio::error_code ec;
+
+        std::string chalRaw;
+        if (!read_frame(sock, chalRaw, ec)) {
+            err = "cmd_ipc handshake: " + ec.message();
+            return false;
+        }
+        std::string nonce;
+        try {
+            const auto chal = nlohmann::json::parse(chalRaw);
+            nonce = chal.value("nonce", std::string{});
+        } catch (...) {
+            err = "cmd_ipc handshake: malformed challenge";
+            return false;
+        }
+
+        nlohmann::json req = extra;
+        req["action"] = action;
+        req["proof"]  = compute_proof(desc.token, nonce);
+        const std::string payload = req.dump();
+
+        write_frame(sock, payload, ec);
+        if (ec) {
+            err = "cmd_ipc send: " + ec.message();
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        err = std::string("cmd_ipc: ") + e.what();
+        return false;
+    }
+}
+
 } // namespace media::cmd_ipc
 #endif // FEATURE_COMMAND_IPC_NEXT

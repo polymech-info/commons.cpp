@@ -250,5 +250,13 @@ bool send_action(const InstanceDescriptor& desc,
                  std::string&              err,
                  int                       timeout_ms = 3000);
 
+// One-way notify: handshake + request frame, no reply read. For owner fan-out
+// (e.g. settings_changed) where peers may apply asynchronously on a busy accept thread.
+bool post_action(const InstanceDescriptor& desc,
+                 const std::string&        action,
+                 const nlohmann::json&     extra,
+                 std::string&              err,
+                 int                       timeout_ms = 500);
+
 } // namespace media::cmd_ipc
 #endif // FEATURE_COMMAND_IPC_NEXT

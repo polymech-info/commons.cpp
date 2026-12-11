@@ -2092,12 +2092,13 @@ static void settings_ipc_broadcast(const std::string& action, const json& extra)
     for (const auto& inst : ::media::cmd_ipc::list_instances()) {
         if (inst.pid == self_pid)
             continue;
-        nlohmann::json reply;
         std::string ipc_err;
-        if (!::media::cmd_ipc::send_action(inst, action, extra, reply, ipc_err, 500)) {
-            logger::warn("settings ipc broadcast failed pid=" + std::to_string(inst.pid)
-                         + " action=" + action
-                         + (ipc_err.empty() ? std::string() : (": " + ipc_err)));
+        // Peers apply notifications on the shared cmd_ipc accept thread. Tray
+        // node/llm-agent often answer slowly; waiting for ack only spams warnings.
+        if (!::media::cmd_ipc::post_action(inst, action, extra, ipc_err, 500)) {
+            logger::debug("settings ipc broadcast undelivered pid=" + std::to_string(inst.pid)
+                          + " action=" + action
+                          + (ipc_err.empty() ? std::string() : (": " + ipc_err)));
         }
     }
 }
