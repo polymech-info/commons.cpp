@@ -1706,6 +1706,55 @@ static bool parse_settings_root_or_err(const std::string& raw, const char* conte
     return true;
 }
 
+static bool settings_load_disk_root(json& out, std::string& err);
+
+static const json* settings_chat_presets(const json& root)
+{
+    if (!root.is_object())
+        return nullptr;
+    const auto custom = root.find("custom");
+    if (custom == root.end() || !custom->is_object())
+        return nullptr;
+    const auto presets = custom->find("settings_chat_presets");
+    if (presets == custom->end() || !presets->is_array() || presets->empty())
+        return nullptr;
+    return &(*presets);
+}
+
+// A settings owner can publish a cache from before the chat presets were saved.
+// Peers then keep that empty list even though the profile on disk has them.
+static void settings_restore_chat_presets_unlocked()
+{
+    if (!g_settings_cache_root || settings_chat_presets(*g_settings_cache_root))
+        return;
+    const json* presets = nullptr;
+    json disk;
+    std::string err;
+    if (settings_load_disk_root(disk, err))
+        presets = settings_chat_presets(disk);
+    json plain;
+    if (!presets) {
+        std::vector<unsigned char> bytes;
+        if (read_file_bytes(roaming_settings_json_path_unlocked(), bytes)
+            && !bytes.empty() && bytes.front() == '{') {
+            try {
+                plain = json::parse(bytes.begin(), bytes.end());
+            } catch (...) {
+                plain = json();
+            }
+            presets = settings_chat_presets(plain);
+        }
+    }
+    if (!presets)
+        return;
+    json next = g_settings_cache_root->is_object() ? *g_settings_cache_root : json::object();
+    if (!next["custom"].is_object())
+        next["custom"] = json::object();
+    next["custom"]["settings_chat_presets"] = *presets;
+    g_settings_cache_root = std::make_shared<const json>(std::move(next));
+    logger::info("settings: restored chat presets missing from the shared cache");
+}
+
 static bool load_settings_root_unlocked(
     SettingsRootSnapshot& out_root, std::string& err, const char* context)
 {
@@ -1713,6 +1762,7 @@ static bool load_settings_root_unlocked(
     err.clear();
     if (g_settings_cache_valid && g_settings_cache_root) {
         if (!settings_cache_is_stale_for_path(g_settings_cache_sp)) {
+            settings_restore_chat_presets_unlocked();
             out_root = g_settings_cache_root;
             return true;
         }
@@ -5228,6 +5278,10 @@ bool reset_profile_encryption_key(int& rewritten, std::string& err_out) {
 
 void settings_ipc_on_server_start(::media::cmd_ipc::InstanceDescriptor& desc)
 {
+    // The owner is scoped to the config directory, not to a per-process
+    // --settings file or a workspace settings.json. Don't exchange those roots.
+    if (has_settings_read_path_override() || cwd_has_shadowing_settings_json())
+        return;
     g_settings_ipc_self = desc;
     g_settings_ipc_owner_json = get_config_dir() / "run-ipc" / "settings-owner.json";
     const std::wstring name = settings_ipc_mutex_name_for(get_config_dir());
@@ -5342,21 +5396,31 @@ nlohmann::json settings_ipc_handle(const nlohmann::json& req)
     }
 
     if (action == "settings_snapshot") {
-        json root = json::object();
-        {
-            std::lock_guard<std::mutex> lock(g_settings_load_mutex);
-            if (g_settings_cache_root && g_settings_cache_root->is_object())
-                root = *g_settings_cache_root;
+        if (!g_settings_ipc_is_owner) {
+            reply["type"] = "error";
+            reply["error"] = "not settings owner";
+            return reply;
+        }
+        SettingsRootSnapshot root;
+        std::string err;
+        std::lock_guard<std::mutex> lock(g_settings_load_mutex);
+        // An accepted edit can be newer than disk until the debounced flush.
+        if (g_settings_cache_valid && g_settings_cache_root)
+            root = g_settings_cache_root;
+        else if (!load_settings_root_unlocked(root, err, "settings_snapshot") || !root) {
+            reply["type"] = "error";
+            reply["error"] = "settings snapshot unavailable";
+            return reply;
         }
         reply["type"] = "settings_snapshot";
         reply["epoch"] = g_settings_ipc_epoch;
         reply["revision"] = g_settings_ipc_revision;
-        reply["root"] = std::move(root);
+        reply["root"] = *root;
         return reply;
     }
 
     if (action == "settings_changed" || action == "settings_reloaded") {
-        if (g_settings_ipc_is_owner) {
+        if (!g_settings_ipc_active || g_settings_ipc_is_owner) {
             reply["type"] = action + std::string("_ack");
             return reply;
         }

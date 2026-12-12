@@ -293,9 +293,6 @@ void seed_default_grants(PermissionStore& store) {
     upsert_grant(wanted, err);
     remember_seeded_id(security, wanted.id);
     save_security_node(security, err);
-    pm::log::info_lazy(k_ch, [] {
-        return std::string("seeded default grant id=") + k_default_home_page_grant_id;
-    });
 }
 
 } // namespace
