@@ -1732,19 +1732,6 @@ static void settings_restore_chat_presets_unlocked()
     std::string err;
     if (settings_load_disk_root(disk, err))
         presets = settings_chat_presets(disk);
-    json plain;
-    if (!presets) {
-        std::vector<unsigned char> bytes;
-        if (read_file_bytes(roaming_settings_json_path_unlocked(), bytes)
-            && !bytes.empty() && bytes.front() == '{') {
-            try {
-                plain = json::parse(bytes.begin(), bytes.end());
-            } catch (...) {
-                plain = json();
-            }
-            presets = settings_chat_presets(plain);
-        }
-    }
     if (!presets)
         return;
     json next = g_settings_cache_root->is_object() ? *g_settings_cache_root : json::object();
