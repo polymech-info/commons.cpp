@@ -298,6 +298,9 @@ std::string trim(std::string s);
 /// UTF-8 bytes to a wide string. Empty input, or bytes the converter rejects, is empty.
 [[nodiscard]] std::wstring utf8_to_wide(std::string_view text);
 
+/// Wide string to UTF-8. Empty input, or units the converter rejects, is empty.
+[[nodiscard]] std::string wide_to_utf8(std::wstring_view text);
+
 /// Printable ASCII of the first @p max bytes. Controls and DEL are dropped.
 [[nodiscard]] inline std::string clip_text(std::string_view text, std::size_t max)
 {

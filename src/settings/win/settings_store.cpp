@@ -4361,6 +4361,8 @@ bool load_appearance(AppearanceSettings& out, std::string& err) {
                 out.use_native_editor = a["use_native_editor"].get<bool>();
             if (a.contains("use_mpv_player") && a["use_mpv_player"].is_boolean())
                 out.use_mpv_player = a["use_mpv_player"].get<bool>();
+            if (a.contains("use_native_audio_player") && a["use_native_audio_player"].is_boolean())
+                out.use_native_audio_player = a["use_native_audio_player"].get<bool>();
             if (a.contains("use_native_3d_viewer") && a["use_native_3d_viewer"].is_boolean())
                 out.use_native_3d_viewer = a["use_native_3d_viewer"].get<bool>();
             if (a.contains("show_3d_object_tree") && a["show_3d_object_tree"].is_boolean())
@@ -4394,6 +4396,7 @@ bool save_appearance(const AppearanceSettings& a, std::string& err) {
             ap["display_language"] = lang;
             ap["use_native_editor"] = a.use_native_editor;
             ap["use_mpv_player"] = a.use_mpv_player;
+            ap["use_native_audio_player"] = a.use_native_audio_player;
             ap["use_native_3d_viewer"] = a.use_native_3d_viewer;
             ap["show_3d_object_tree"] = a.show_3d_object_tree;
             ap["media_autoplay"] = a.media_autoplay;

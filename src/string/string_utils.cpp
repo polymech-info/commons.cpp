@@ -116,6 +116,28 @@ std::wstring utf8_to_wide(std::string_view text)
 #endif
 }
 
+std::string wide_to_utf8(std::wstring_view text)
+{
+    if (text.empty())
+        return {};
+#if defined(_WIN32)
+    const int n = ::WideCharToMultiByte(
+        CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()),
+        nullptr, 0, nullptr, nullptr);
+    if (n <= 0)
+        return {};
+    std::string utf8(static_cast<size_t>(n), '\0');
+    if (::WideCharToMultiByte(
+            CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()),
+            utf8.data(), n, nullptr, nullptr)
+        != n)
+        return {};
+    return utf8;
+#else
+    return media::path::path_to_utf8(std::filesystem::path(text));
+#endif
+}
+
 std::string trim(std::string s)
 {
     const auto b = s.find_first_not_of(" \t\r\n");

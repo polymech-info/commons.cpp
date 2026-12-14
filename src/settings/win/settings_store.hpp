@@ -768,6 +768,11 @@ struct AppearanceSettings {
      */
     bool use_mpv_player = true;
     /**
+     * Prefer the CUI Voice window (FEATURE_APP_VOICE) over the WebView2
+     * audio viewer. Recordings, transcripts, and speech use that window.
+     */
+    bool use_native_audio_player = true;
+    /**
      * Prefer the Coin/OCCT HWND viewer (FEATURE_3D_NATIVE_VIEWER) over the
      * WebView 3D viewer when the 3D plugin is available.
      */
