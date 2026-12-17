@@ -184,10 +184,7 @@ void merge_provider_credentials(const std::string& provider,
                                 std::string& api_key,
                                 std::string& base_url);
 
-/// Write `api_key` into `providers["tanit"]["api_key"]` in settings.json (and clear it when
-/// `api_key` is empty). No-op on platforms where settings save is not implemented. Never fatal —
-/// Option B (zitadel-oauth.json fallback in merge_provider_credentials) remains the authoritative
-/// source; this only keeps ProviderDlg in sync.
+/// Legacy settings cleanup on login/logout. Never mirror a session bearer into providers.
 void update_tanit_api_key(const std::string& api_key, std::string& err);
 
 /// Append one published CMS item to settings.json["custom"]["cms"]["history"].

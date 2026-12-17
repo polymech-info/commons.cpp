@@ -561,17 +561,23 @@ void merge_provider_credentials(const std::string& provider,
     if (base_url.empty() && row && !row->base_url.empty() && provider_lc != "huggingface")
         base_url = row->base_url;
 
-    // Tanit: ZITADEL token wins; settings api_key is fallback.
-    if (provider_lc == "tanit") {
+    // A saved Tanit key may be a mirror from a previous login. Never fall
+    // back to it after expiry, rejection or logout. Keep explicit caller keys.
+    if (provider_lc == "tanit" || provider_lc == "pixlwiz") {
 #if defined(FEATURE_TANIT_AUTH) && FEATURE_TANIT_AUTH
+        if (row && api_key == row->api_key && row->auth_mode != "api_key")
+            api_key.clear();
         if (api_key.empty()) {
             std::string token, terr;
             if (pm_zitadel_oauth_read_access_token(token, terr) && !token.empty())
                 api_key = std::move(token);
         }
-#endif
+        if (api_key.empty() && row && row->auth_mode == "api_key")
+            api_key = row->api_key;
+#else
         if (api_key.empty() && row && !row->api_key.empty())
             api_key = row->api_key;
+#endif
         return;
     }
 
@@ -620,6 +626,8 @@ void update_tanit_api_key(const std::string& api_key, std::string& err) {
         return;
 
     auto& row = providers["tanit"];
+    if (row.auth_mode == "api_key" || row.api_key == api_key)
+        return;
     row.api_key = api_key;
 
     media::settings::save_providers(providers, err);
