@@ -187,6 +187,7 @@ struct Decoded {
     std::string text;
     JournalSide src;
     JournalSide dst;
+    std::string dest;
     std::uint64_t run = 0;
 };
 
@@ -209,7 +210,15 @@ bool decode_payload(const std::uint8_t* p, const std::uint8_t* end, Decoded& out
             return false;
         out.text.assign(reinterpret_cast<const char*>(p), n);
         p += n;
-        return read_side(p, end, out.src, schema) && read_side(p, end, out.dst, schema);
+        if (!read_side(p, end, out.src, schema) || !read_side(p, end, out.dst, schema))
+            return false;
+        if (p == end)
+            return true;
+        std::uint16_t dest_n = 0;
+        if (!read_u16(p, end, dest_n) || end - p < dest_n || dest_n > k_max_path)
+            return false;
+        out.dest.assign(reinterpret_cast<const char*>(p), dest_n);
+        return true;
     }
     if (out.op == Op::Remove) {
         std::uint16_t n = 0;
@@ -244,6 +253,7 @@ bool apply_decoded(JournalState& state, const Decoded& row, std::string& err)
         JournalBaseline baseline;
         baseline.src = row.src;
         baseline.dst = row.dst;
+        baseline.dest = row.dest;
         state.entries[row.text] = baseline;
         return true;
     }
@@ -254,7 +264,8 @@ bool apply_decoded(JournalState& state, const Decoded& row, std::string& err)
     return row.op == Op::Begin || row.op == Op::Complete || row.op == Op::Abort;
 }
 
-std::string put_frame(std::uint64_t seq, std::string_view path, const JournalSide& src, const JournalSide& dst)
+std::string put_frame(std::uint64_t seq, std::string_view path, const JournalSide& src,
+                       const JournalSide& dst, std::string_view dest)
 {
     std::string payload;
     append_u8(payload, static_cast<std::uint8_t>(Op::Put));
@@ -263,6 +274,8 @@ std::string put_frame(std::uint64_t seq, std::string_view path, const JournalSid
     payload.append(path);
     append_side(payload, src);
     append_side(payload, dst);
+    append_u16(payload, static_cast<std::uint16_t>(dest.size()));
+    payload.append(dest);
     return frame_of(std::move(payload));
 }
 
@@ -628,9 +641,10 @@ bool Journal::load(JournalState& state, std::string& err, bool repair)
     return true;
 }
 
-void Journal::put(std::string_view path, const JournalSide& src, const JournalSide& dst)
+void Journal::put(std::string_view path, const JournalSide& src, const JournalSide& dst,
+                  std::string_view dest)
 {
-    if (path.empty() || path.size() > k_max_path)
+    if (path.empty() || path.size() > k_max_path || dest.size() > k_max_path)
         return;
     std::lock_guard lock(mu_);
     if (!opened_)
@@ -638,6 +652,7 @@ void Journal::put(std::string_view path, const JournalSide& src, const JournalSi
     PendingOp op;
     op.kind = static_cast<std::uint8_t>(Op::Put);
     op.path = std::string(path);
+    op.dest = std::string(dest);
     op.src = src;
     op.dst = dst;
     push_op(std::move(op));
@@ -751,7 +766,7 @@ bool Journal::flush_unlocked(bool durable, std::string& err)
             if (op.kind == static_cast<std::uint8_t>(Op::Remove))
                 frames.push_back(text_frame(Op::Remove, seq++, op.path));
             else
-                frames.push_back(put_frame(seq++, op.path, op.src, op.dst));
+                frames.push_back(put_frame(seq++, op.path, op.src, op.dst, op.dest));
         }
         folded.clear();
     };
@@ -869,7 +884,7 @@ bool Journal::compact(std::string& err)
     std::uint64_t seq = 1;
     bytes += init_frame(seq++, state.epoch == 0 ? 1 : state.epoch, state.task.empty() ? task_ : state.task);
     for (const auto& [path, baseline] : state.entries)
-        bytes += put_frame(seq++, path, baseline.src, baseline.dst);
+        bytes += put_frame(seq++, path, baseline.src, baseline.dst, baseline.dest);
     std::filesystem::path file;
     {
         std::lock_guard lock(mu_);
@@ -978,7 +993,7 @@ bool Journal::self_test(const std::filesystem::path& dir, std::string& err)
     JournalSide dst = src;
     dst.mtime = 1796317100;
     dst.resolution_ns = 100;
-    journal.put("docs/a.pdf", src, dst);
+    journal.put("docs/a.pdf", src, dst, "archive/a.pdf");
     journal.put("docs/b.txt", src, dst);
     if (!journal.flush(true, err))
         return false;
@@ -1002,7 +1017,9 @@ bool Journal::self_test(const std::filesystem::path& dir, std::string& err)
     if (state.entries["docs/a.pdf"].dst.mtime != 1796317100 || !state.entries["docs/a.pdf"].src.size_known
         || state.legacy_timestamps
         || state.entries["docs/a.pdf"].src.resolution_ns != 1'000'000
-        || state.entries["docs/a.pdf"].dst.resolution_ns != 100) {
+        || state.entries["docs/a.pdf"].dst.resolution_ns != 100
+        || state.entries["docs/a.pdf"].dest != "archive/a.pdf"
+        || !state.entries["docs/b.txt"].dest.empty()) {
         err = "baseline fields did not replay";
         return false;
     }

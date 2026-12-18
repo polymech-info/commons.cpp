@@ -29,6 +29,8 @@ struct JournalSide {
 struct JournalBaseline {
     JournalSide src;
     JournalSide dst;
+    /// Resolved destination. Empty on records written before it was stored.
+    std::string dest;
 };
 
 /// Replay of a journal. `entries` is the baseline. Replaying does not touch
@@ -66,7 +68,8 @@ public:
     /// `repair` truncates a torn tail. A dry run passes false and leaves the file alone.
     bool load(JournalState& state, std::string& err, bool repair = true);
 
-    void put(std::string_view path, const JournalSide& src, const JournalSide& dst);
+    void put(std::string_view path, const JournalSide& src, const JournalSide& dst,
+             std::string_view dest = {});
     void remove(std::string_view path);
     void begin(std::uint64_t run_id);
     void complete(std::uint64_t run_id);
@@ -102,6 +105,7 @@ private:
     struct PendingOp {
         std::uint8_t kind = 0;
         std::string path;
+        std::string dest;
         JournalSide src;
         JournalSide dst;
         std::uint64_t run = 0;
