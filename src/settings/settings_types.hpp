@@ -92,6 +92,19 @@ struct ChatProviderSettings {
     /// Built-in Realtime voice (marin/cedar/alloy/…). Empty = server default.
     /// Locked once the session emits audio, so it's applied at session creation.
     std::string realtime_voice;
+    /// Dedicated router/model for GPT-Live (/v1/live/sessions, WebRTC).
+    /// Empty router/model = openai / gpt-live-1.2, or tanit / tanit-live when
+    /// the live router is the Tanit proxy. Not the Realtime WebSocket fields.
+    std::string live_router;
+    std::string live_model;
+    /// Empty = use realtime_voice.
+    std::string live_voice;
+    /// "client" (default) or "responses". Empty = client.
+    std::string live_delegation;
+    /// low, medium, or high. Empty = medium.
+    std::string live_speech_eagerness;
+    /// 0 = stay active. 5..60 = standby after that many idle seconds.
+    int live_idle_timeout_s = 0;
 };
 
 /// Policy applied when the user-selected audio/video device is absent at runtime.

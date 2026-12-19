@@ -76,6 +76,13 @@ void apply_chat_provider_json(const nlohmann::json& c,
     read_string(c, "realtime_router", out.realtime_router);
     read_string(c, "realtime_model", out.realtime_model);
     read_string(c, "realtime_voice", out.realtime_voice);
+    read_string(c, "live_router", out.live_router);
+    read_string(c, "live_model", out.live_model);
+    read_string(c, "live_voice", out.live_voice);
+    read_string(c, "live_delegation", out.live_delegation);
+    read_string(c, "live_speech_eagerness", out.live_speech_eagerness);
+    if (c.contains("live_idle_timeout_s") && c["live_idle_timeout_s"].is_number_integer())
+        out.live_idle_timeout_s = c["live_idle_timeout_s"].get<int>();
     read_string(c, "image_provider", out.image_provider);
     read_string(c, "image_model", out.image_model);
     read_string(c, "image_recognition_provider", out.image_recognition_provider);
@@ -129,6 +136,12 @@ nlohmann::json chat_provider_settings_json(
         {"realtime_router", c.realtime_router},
         {"realtime_model", c.realtime_model},
         {"realtime_voice", c.realtime_voice},
+        {"live_router", c.live_router},
+        {"live_model", c.live_model},
+        {"live_voice", c.live_voice},
+        {"live_delegation", c.live_delegation},
+        {"live_speech_eagerness", c.live_speech_eagerness},
+        {"live_idle_timeout_s", c.live_idle_timeout_s},
         {"image_provider", c.image_provider},
         {"image_model", c.image_model},
         {"image_recognition_provider", c.image_recognition_provider},
