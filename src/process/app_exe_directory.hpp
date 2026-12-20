@@ -13,13 +13,15 @@ POLYMECH_API std::filesystem::path exe_parent_directory();
 /// Full path of the running executable, or empty if unknown.
 POLYMECH_API std::filesystem::path exe_executable();
 
-/// Full path of the CLI sibling executable (e.g. tanit-cli / tanit-cli.exe),
-/// or empty if the file cannot be found next to the running executable.
+/// Full path of the CLI sibling executable (e.g. tanit-cli / tanit-cli.exe).
+/// When that sibling is missing, the running executable, which hosts the same
+/// CLI subcommands. Empty only when the process path itself is unknown.
 POLYMECH_API std::filesystem::path exe_cli_executable();
 
 #if defined(_WIN32)
 /// CLI path suitable for Run entries and detached spawns. Store installs use
-/// the WindowsApps execution alias when the real path lives under WindowsApps.
+/// the WindowsApps execution alias when that alias is present; otherwise the
+/// executable resolved next to this process.
 POLYMECH_API std::filesystem::path launchable_cli_executable();
 
 /// Write this process's CLI path to the Chrome native-messaging `cli` value.

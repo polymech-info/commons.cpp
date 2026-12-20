@@ -37,7 +37,17 @@ namespace {
 bool is_regular_file_path(const fs::path& path)
 {
     std::error_code ec;
-    return fs::is_regular_file(path, ec) && !ec;
+    if (fs::is_regular_file(path, ec) && !ec)
+        return true;
+#if defined(_WIN32)
+    // App execution aliases under %LOCALAPPDATA%\Microsoft\WindowsApps are
+    // reparse points. MSVC filesystem reports ERROR_CANT_ACCESS_FILE (1920)
+    // even though GetFileAttributesW and CreateProcessW succeed.
+    const DWORD attr = ::GetFileAttributesW(path.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+#else
+    return false;
+#endif
 }
 
 } // namespace
@@ -96,6 +106,11 @@ fs::path exe_cli_executable()
 #endif
     if (is_regular_file_path(cli))
         return cli;
+    // The GUI binary hosts the same CLI subcommands. When the sibling CLI is
+    // missing, the running executable is the launcher.
+    const fs::path self = exe_executable();
+    if (!self.empty() && is_regular_file_path(self))
+        return self;
     return {};
 }
 
@@ -247,11 +262,13 @@ fs::path launchable_cli_executable()
     wchar_t local[MAX_PATH]{};
     const DWORD n = ::GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
     if (n == 0 || n >= MAX_PATH)
-        return {};
+        return cli;
     const fs::path alias = std::filesystem::path(local) / L"Microsoft" / L"WindowsApps" / pm::brand::k_exe_basename_cli_w;
-    if (!is_regular_file_path(alias))
-        return {};
-    return alias;
+    if (is_regular_file_path(alias))
+        return alias;
+    // Packaged Settings can still start the sibling CLI, or this process, from
+    // the install directory when the user alias is absent.
+    return cli;
 }
 
 void publish_running_cli_for_chrome_host()

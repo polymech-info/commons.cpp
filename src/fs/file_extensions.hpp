@@ -367,14 +367,15 @@ inline bool is_viewer_page_ext(std::wstring_view ext)
     return ext == L".page";
 }
 
-/// Audio preview in WebView2 + viewer-next (`FEATURE_VIEWER_WEB`).
+/// Audio preview: mpv when preferred, otherwise WebView2 + viewer-next.
 /// WaveSurfer uses the browser's media decoders, so actual codec support is
-/// determined by the installed WebView2 runtime.
+/// determined by the installed WebView2 runtime. mpv covers the same set.
 inline bool is_audio_ext(std::wstring_view ext)
 {
     return ext == L".mp3"  || ext == L".wav"  || ext == L".wave" || ext == L".flac" ||
            ext == L".m4a"  || ext == L".aac"  || ext == L".ogg"  || ext == L".oga"  ||
-           ext == L".opus" || ext == L".weba" || ext == L".aiff" || ext == L".aif";
+           ext == L".opus" || ext == L".weba" || ext == L".aiff" || ext == L".aif"  ||
+           ext == L".wma"  || ext == L".alac" || ext == L".mid"  || ext == L".midi";
 }
 
 inline std::uintmax_t viewer_audio_max_bytes() noexcept
@@ -384,14 +385,14 @@ inline std::uintmax_t viewer_audio_max_bytes() noexcept
     return 200ull * 1024 * 1024;
 }
 
-/// Video preview in WebView2 + viewer-next (`FEATURE_VIEWER_WEB`). Keep in sync with `VideoViewerPane.tsx` extensions.
+/// Video preview: mpv when preferred, otherwise WebView2 + viewer-next. Keep in sync with `VideoViewerPane.tsx` extensions.
 inline bool is_video_ext(std::wstring_view ext)
 {
     return ext == L".mp4"  || ext == L".m4v"  || ext == L".webm" || ext == L".mov"  ||
            ext == L".mkv"  || ext == L".avi"  || ext == L".wmv"  || ext == L".ogv"  ||
            ext == L".mpg"  || ext == L".mpeg" || ext == L".ts"   ||
            ext == L".m2ts" || ext == L".mts"  || ext == L".3gp"  || ext == L".3g2" ||
-           ext == L".m3u8" || ext == L".mpd";
+           ext == L".m3u8" || ext == L".mpd"  || ext == L".flv";
 }
 
 /// Extension routed to image / audio / video / PDF / sheet / 3D / HTML preview (not text sniff fallback).
@@ -690,8 +691,7 @@ inline std::uintmax_t viewer_document_max_bytes_for_ext(std::wstring_view ext)
 // - k_explorer_video_exts must match is_video_ext above.
 // - k_explorer_text_exts ≈ is_text_ext ∪ pdf/xls(x) ∪ is_viewer_3d_ext (the
 //   preview-only Chat/Workbench/Viewer surface, minus AV).
-// - k_explorer_audio_exts is broader than is_audio_ext: WMA and MIDI remain
-//   Explorer command targets but are not browser-previewable.
+// - k_explorer_audio_exts must match is_audio_ext above.
 
 inline constexpr const char* k_explorer_image_exts[] = {
     "jpg", "jpeg", "png", "gif", "bmp", "webp", "tiff", "tif",
@@ -699,11 +699,11 @@ inline constexpr const char* k_explorer_image_exts[] = {
 
 inline constexpr const char* k_explorer_video_exts[] = {
     "mp4", "m4v", "webm", "mov", "mkv", "avi", "wmv", "ogv", "mpg", "mpeg",
-    "ts", "m2ts", "mts", "3gp", "3g2"};
+    "ts", "m2ts", "mts", "3gp", "3g2", "m3u8", "mpd", "flv"};
 
 inline constexpr const char* k_explorer_audio_exts[] = {
-    "mp3", "wav", "flac", "m4a", "aac", "opus", "wma", "aiff", "aif", "oga", "ogg",
-    "mid", "midi"};
+    "mp3", "wav", "wave", "flac", "m4a", "aac", "opus", "wma", "aiff", "aif",
+    "oga", "ogg", "weba", "alac", "mid", "midi"};
 
 // Schema token `text` (pm://types/ext.text/1). Mirrors is_text_ext: markdown,
 // code, and other plain-text files. Not k_explorer_text_exts — that Explorer
