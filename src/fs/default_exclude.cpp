@@ -50,8 +50,6 @@ bool is_default_excluded(std::string_view name)
 {
     if (name.empty())
         return false;
-    if (name.front() == '.')
-        return true;
     return names().count(lower_ascii(name)) != 0;
 }
 

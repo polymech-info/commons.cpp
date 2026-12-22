@@ -8,7 +8,8 @@
 
 namespace media::llm {
 
-/// True when a single path component should be skipped under a project tree.
+/// True when a single path component is on the named default exclude list.
+/// Ordinary leading-dot names stay in the walk.
 bool glob_exclude_default_path_component(std::string_view name_utf8);
 
 /// True when any filename segment matches glob_exclude_default_path_component.

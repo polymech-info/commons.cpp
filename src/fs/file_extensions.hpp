@@ -1000,7 +1000,7 @@ inline constexpr const char* k_llm_glob_blocked_exts[] = {
 };
 
 // Lowercase folder/file names excluded from glob enumeration by the LLM agent.
-// Mirrors pm-pics `exclude-default.ts` non-dot entries (dot-prefix handled separately).
+// Named list only; ordinary leading-dot names stay visible.
 inline constexpr const char* k_llm_glob_exclude_names[] = {
     "__macosx",
     "__pycache__",

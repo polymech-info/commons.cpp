@@ -8,7 +8,7 @@ namespace media::exclude {
 
 /**
  * Name-only match, same list as the VFS listing filter (`exclude-default.ts`).
- * Dot-names are excluded. Comparison is case-insensitive.
+ * Comparison is case-insensitive. Ordinary leading-dot names stay visible.
  */
 bool is_default_excluded(std::string_view name);
 bool is_default_excluded(const std::filesystem::path& name);
