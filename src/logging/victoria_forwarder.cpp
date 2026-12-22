@@ -76,6 +76,8 @@ struct State {
 
     ~State()
     {
+        if (probe_thread.joinable())
+            probe_thread.join();
         {
             std::lock_guard<std::mutex> lock(queue_mu);
             stop = true;
@@ -90,6 +92,9 @@ struct State {
 
     std::shared_ptr<spdlog::sinks::sink> sink;
     std::once_flag probe_once;
+    std::thread probe_thread;
+    std::mutex attach_mu;
+    bool attach_sink_when_ready = false;
     std::atomic<bool> enabled{false};
 };
 
@@ -582,16 +587,26 @@ void install_victoria_forwarder()
         State& s = state();
         if (s.config.env_var.empty() && s.config.default_url.empty())
             return;
-        std::call_once(s.probe_once, [&] {
-            if (!probe())
-                return;
-            fill_identity();
-            s.enabled.store(true, std::memory_order_release);
-            s.worker = std::thread(worker_main);
+        std::call_once(s.probe_once, [&s] {
+            s.probe_thread = std::thread([] {
+                try {
+                    State& st = state();
+                    if (!probe())
+                        return;
+                    fill_identity();
+                    st.worker = std::thread(worker_main);
+                    st.enabled.store(true, std::memory_order_release);
+                    std::lock_guard<std::mutex> lock(st.attach_mu);
+                    if (st.attach_sink_when_ready)
+                        attach_sink();
+                } catch (...) {
+                }
+            });
         });
-        if (!s.enabled.load(std::memory_order_acquire))
-            return;
-        attach_sink();
+        std::lock_guard<std::mutex> lock(s.attach_mu);
+        s.attach_sink_when_ready = true;
+        if (s.enabled.load(std::memory_order_acquire))
+            attach_sink();
     } catch (...) {
     }
 }
@@ -599,6 +614,8 @@ void install_victoria_forwarder()
 void flush_victoria_forwarder()
 {
     State& s = state();
+    if (s.probe_thread.joinable())
+        s.probe_thread.join();
     if (!s.enabled.load(std::memory_order_acquire))
         return;
     {

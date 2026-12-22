@@ -17,9 +17,11 @@ struct VictoriaForwarderConfig {
 
 void set_victoria_forwarder_config(VictoriaForwarderConfig config);
 
-/// Probe VictoriaLogs once per process and attach a sink to the current default
-/// logger. `logger::init_stderr` can replace that logger later; call this again
-/// to reattach. The health probe does not run a second time.
+/// Start a one-shot VictoriaLogs health probe on a background thread and attach
+/// a sink to the current default logger once the probe succeeds.
+/// `logger::init_stderr` can replace that logger later; call this again to
+/// reattach. The health probe does not run a second time. This call does not
+/// wait for the probe.
 void install_victoria_forwarder();
 
 /// Send queued events. Returns after the queue drains or a short timeout.
