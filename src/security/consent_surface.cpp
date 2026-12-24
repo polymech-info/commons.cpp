@@ -1,9 +1,11 @@
 #include "security/consent_surface.hpp"
 
-#include "settings/chat_settings_schema.hpp"
 #include "process/cli_cancel.hpp"
-#include "settings/settings_store.hpp"
 #include "logging/pm_log.hpp"
+#include "security/ConsentDelegate.hpp"
+#include "security/ConsentDelegateRegistry.hpp"
+#include "security/types.hpp"
+#include "settings/chat_settings_schema.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -19,7 +21,8 @@
 
 #if defined(PM_CLI_CONSENT_UI) && PM_CLI_CONSENT_UI
 #include "security/CliConsentDelegate.hpp"
-#include "security/ConsentDelegateRegistry.hpp"
+#include "settings/chat_settings_schema.hpp"
+#include "settings/settings_store.hpp"
 #include "win/settings_store.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -32,6 +35,41 @@
 
 namespace pm::security {
 namespace {
+
+CapabilityGrant stream_consent_grant(const ToolRequest& req, GrantLifetime lt, std::vector<std::string> scopes)
+{
+    CapabilityGrant g;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count();
+    g.id = "grant-consent-" + std::to_string(ms);
+    g.subject = std::string(to_string(req.actor));
+    g.profile = req.profile;
+    g.policyVersion = "builtin-1";
+    g.tool = req.tool;
+    g.action = req.action;
+    g.readOnly = (req.action == Action::Read);
+    g.lifetime = lt;
+    g.workspaceId = req.workspaceId;
+    if (g.workspaceId.empty() && !req.workspaceRoot.empty())
+        g.workspaceId = req.workspaceRoot.generic_string();
+    if (lt == GrantLifetime::Session)
+        g.sessionId = req.sessionId;
+    if (lt == GrantLifetime::Task)
+        g.taskId = req.taskId;
+    if (!scopes.empty()) {
+        g.resourceScopes = std::move(scopes);
+    } else if (req.target) {
+        if (!req.target->path.empty())
+            g.resourceScopes = {req.target->path.generic_string()};
+        else if (!req.target->uri.empty())
+            g.resourceScopes = {req.target->uri};
+    }
+    if (g.resourceScopes.empty())
+        g.resourceScopes = {"any:"};
+    g.reason = "granted via consent";
+    return g;
+}
 
 std::string lower_copy(std::string s)
 {
@@ -219,6 +257,123 @@ nlohmann::json wait_stream_consent(const std::string& req_id, const std::string&
     return reply;
 }
 
+namespace {
+
+nlohmann::json consent_request_json(const std::string& req_id, const ConsentRequest& cr)
+{
+    nlohmann::json j;
+    j["reqId"] = req_id;
+    j["title"] = cr.title;
+    j["risk"] = std::string(to_string(cr.risk));
+    j["tool"] = cr.request.tool.toolId;
+    j["action"] = std::string(to_string(cr.request.action));
+    if (cr.request.target) {
+        if (!cr.request.target->uri.empty())
+            j["resource"] = cr.request.target->uri;
+        else if (!cr.request.target->path.empty())
+            j["resource"] = cr.request.target->path.string();
+    }
+    if (!cr.userGoal.empty())
+        j["userGoal"] = cr.userGoal;
+    if (!cr.whyNeeded.empty())
+        j["whyNeeded"] = cr.whyNeeded;
+    if (!cr.possibleRisk.empty())
+        j["possibleRisk"] = cr.possibleRisk;
+    j["resourcePreview"] = cr.resourcePreview;
+    j["choices"] = cr.choices;
+    j["sandboxBackends"] = cr.sandboxBackends;
+    j["aiAutoAvailable"] = cr.aiAutoAvailable;
+    if (!cr.suggestedScope.empty())
+        j["suggestedScope"] = cr.suggestedScope;
+    j["profile"] = std::string(to_string(cr.request.profile));
+    return j;
+}
+
+ConsentResult consent_result_from_json(const ConsentRequest& cr, const nlohmann::json& j)
+{
+    ConsentResult result;
+    const std::string decision = j.value("decision", std::string("deny"));
+    if (decision == "allow") {
+        result.kind = DecisionKind::Allow;
+        result.aiDelegated = j.value("aiDelegated", false);
+        const bool ai_review_applied = j.value("aiReviewApplied", false);
+        const std::string lifetime = j.value("lifetime", std::string("session"));
+        GrantLifetime lt = GrantLifetime::Session;
+        if (lifetime == "once")
+            lt = GrantLifetime::Once;
+        else if (lifetime == "task")
+            lt = GrantLifetime::Task;
+        else if (lifetime == "permanent")
+            lt = GrantLifetime::Permanent;
+        std::vector<std::string> scopes;
+        if (j.contains("scopes") && j["scopes"].is_array()) {
+            for (const auto& s : j["scopes"]) {
+                if (s.is_string() && !s.get<std::string>().empty())
+                    scopes.push_back(s.get<std::string>());
+            }
+        } else {
+            const std::string scope = j.value("scope", std::string{});
+            if (!scope.empty())
+                scopes.push_back(scope);
+        }
+        if (scopes.empty() && !cr.suggestedScope.empty())
+            scopes.push_back(cr.suggestedScope);
+        CapabilityGrant grant = stream_consent_grant(cr.request, lt, std::move(scopes));
+        grant.aiDelegated = result.aiDelegated;
+        grant.approvedBy = result.aiDelegated
+            ? "ai:stream"
+            : (ai_review_applied ? "human+ai:stream" : "human");
+        std::string sandbox_backend = j.value("sandboxBackend", std::string{});
+        if (!sandbox_backend.empty()) {
+            for (const auto& name : cr.sandboxBackends) {
+                if (name == sandbox_backend) {
+                    grant.sandboxBackend = sandbox_backend;
+                    break;
+                }
+            }
+        }
+        if (!cr.request.workspaceId.empty() && grant.workspaceId.empty())
+            grant.workspaceId = cr.request.workspaceId;
+        result.grant = std::move(grant);
+    } else if (decision == "settings") {
+        result.kind = DecisionKind::Deny;
+        result.openSettings = true;
+    } else {
+        result.kind = DecisionKind::Deny;
+    }
+    return result;
+}
+
+class StreamConsentDelegate final : public ConsentDelegate {
+public:
+    ConsentResult requestConsent(const ConsentRequest& req) override
+    {
+        const std::string req_id = "c" + std::to_string(++seq_);
+        const nlohmann::json reply = wait_stream_consent(req_id, consent_request_json(req_id, req).dump());
+        return consent_result_from_json(req, reply);
+    }
+
+private:
+    std::atomic<std::uint64_t> seq_{0};
+};
+
+} // namespace
+
+StreamConsentScope::StreamConsentScope()
+{
+    previous_ = active_consent_delegate();
+    delegate_ = std::make_unique<StreamConsentDelegate>();
+    set_active_consent_delegate(delegate_.get());
+}
+
+StreamConsentScope::~StreamConsentScope()
+{
+    if (delegate_)
+        clear_active_consent_delegate(delegate_.get());
+    if (previous_ && previous_ != delegate_.get())
+        set_active_consent_delegate(previous_);
+}
+
 #if defined(PM_CLI_CONSENT_UI) && PM_CLI_CONSENT_UI
 
 namespace {
@@ -287,104 +442,6 @@ bool consent_theme_is_dark(media::settings::Theme t)
     }
     return dark;
 }
-
-nlohmann::json consent_request_json(const std::string& req_id, const ConsentRequest& cr)
-{
-    nlohmann::json j;
-    j["reqId"] = req_id;
-    j["title"] = cr.title;
-    j["risk"] = std::string(to_string(cr.risk));
-    j["tool"] = cr.request.tool.toolId;
-    j["action"] = std::string(to_string(cr.request.action));
-    if (cr.request.target) {
-        if (!cr.request.target->uri.empty())
-            j["resource"] = cr.request.target->uri;
-        else if (!cr.request.target->path.empty())
-            j["resource"] = cr.request.target->path.string();
-    }
-    if (!cr.userGoal.empty())
-        j["userGoal"] = cr.userGoal;
-    if (!cr.whyNeeded.empty())
-        j["whyNeeded"] = cr.whyNeeded;
-    if (!cr.possibleRisk.empty())
-        j["possibleRisk"] = cr.possibleRisk;
-    j["resourcePreview"] = cr.resourcePreview;
-    j["choices"] = cr.choices;
-    j["sandboxBackends"] = cr.sandboxBackends;
-    j["aiAutoAvailable"] = cr.aiAutoAvailable;
-    if (!cr.suggestedScope.empty())
-        j["suggestedScope"] = cr.suggestedScope;
-    j["profile"] = std::string(to_string(cr.request.profile));
-    return j;
-}
-
-ConsentResult consent_result_from_json(const ConsentRequest& cr, const nlohmann::json& j)
-{
-    ConsentResult result;
-    const std::string decision = j.value("decision", std::string("deny"));
-    if (decision == "allow") {
-        result.kind = DecisionKind::Allow;
-        result.aiDelegated = j.value("aiDelegated", false);
-        const bool ai_review_applied = j.value("aiReviewApplied", false);
-        const std::string lifetime = j.value("lifetime", std::string("session"));
-        GrantLifetime lt = GrantLifetime::Session;
-        if (lifetime == "once")
-            lt = GrantLifetime::Once;
-        else if (lifetime == "task")
-            lt = GrantLifetime::Task;
-        else if (lifetime == "permanent")
-            lt = GrantLifetime::Permanent;
-        std::vector<std::string> scopes;
-        if (j.contains("scopes") && j["scopes"].is_array()) {
-            for (const auto& s : j["scopes"]) {
-                if (s.is_string() && !s.get<std::string>().empty())
-                    scopes.push_back(s.get<std::string>());
-            }
-        } else {
-            const std::string scope = j.value("scope", std::string{});
-            if (!scope.empty())
-                scopes.push_back(scope);
-        }
-        if (scopes.empty() && !cr.suggestedScope.empty())
-            scopes.push_back(cr.suggestedScope);
-        CapabilityGrant grant = build_consent_grant(cr.request, lt, std::move(scopes));
-        grant.aiDelegated = result.aiDelegated;
-        grant.approvedBy = result.aiDelegated
-            ? "ai:stream"
-            : (ai_review_applied ? "human+ai:stream" : "human");
-        std::string sandbox_backend = j.value("sandboxBackend", std::string{});
-        if (!sandbox_backend.empty()) {
-            for (const auto& name : cr.sandboxBackends) {
-                if (name == sandbox_backend) {
-                    grant.sandboxBackend = sandbox_backend;
-                    break;
-                }
-            }
-        }
-        if (!cr.request.workspaceId.empty() && grant.workspaceId.empty())
-            grant.workspaceId = cr.request.workspaceId;
-        result.grant = std::move(grant);
-    } else if (decision == "settings") {
-        result.kind = DecisionKind::Deny;
-        result.openSettings = true;
-    } else {
-        result.kind = DecisionKind::Deny;
-    }
-    return result;
-}
-
-class StreamConsentDelegate final : public ConsentDelegate {
-public:
-    ConsentResult requestConsent(const ConsentRequest& req) override
-    {
-        const std::string req_id = "c" + std::to_string(++seq_);
-        const nlohmann::json reply = wait_stream_consent(req_id, consent_request_json(req_id, req).dump());
-        return consent_result_from_json(req, reply);
-    }
-
-private:
-    std::atomic<std::uint64_t> seq_{0};
-};
 
 } // namespace
 

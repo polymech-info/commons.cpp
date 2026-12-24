@@ -7,12 +7,14 @@
 // the exe and tanit-chat-plugin, not pm-media).
 //
 
+#include "security/ConsentDelegate.hpp"
+
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 
 #if defined(PM_CLI_CONSENT_UI) && PM_CLI_CONSENT_UI
-#include "security/ConsentDelegate.hpp"
 #include "security/ui/win/ConsentDlg.hpp"
 
 #include <functional>
@@ -43,6 +45,22 @@ std::uint64_t bind_stream_consent_emit(StreamConsentEmit emit);
 void restore_stream_consent_emit(std::uint64_t ticket);
 bool resolve_stream_consent(const std::string& reply_json);
 void cancel_stream_consent();
+
+/// Install the stream consent delegate for one HTTP turn. Restores the
+/// previous registry slot on teardown. Safe when FEATURE_SECURITY_AGENT is
+/// off: the agent never asks, and the routes still resolve a waiter.
+class StreamConsentScope {
+public:
+    StreamConsentScope();
+    ~StreamConsentScope();
+
+    StreamConsentScope(const StreamConsentScope&) = delete;
+    StreamConsentScope& operator=(const StreamConsentScope&) = delete;
+
+private:
+    std::unique_ptr<ConsentDelegate> delegate_;
+    ConsentDelegate* previous_ = nullptr;
+};
 
 #if defined(PM_CLI_CONSENT_UI) && PM_CLI_CONSENT_UI
 
