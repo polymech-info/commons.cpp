@@ -645,16 +645,47 @@ void rebuild(HWND hwnd, ConsentDlgState* st) {
     }
 
     // Scope label + edit share one row; the guidance hint sits just below it.
-    const int yScope    = y;  y += scopeEditH + smallGapY;
-    const int yHint     = y;  y += subtleH + gapY * 2;
+    const bool showScope = !(st->opts && st->opts->hideScopeEdit);
+    int yScope = 0;
+    int yHint = 0;
+    if (showScope) {
+        yScope = y;  y += scopeEditH + smallGapY;
+        yHint  = y;  y += subtleH + gapY * 2;
+    } else {
+        y += gapY;
+    }
     int ySandbox = 0;
     if (showSandbox) { ySandbox = y; y += rowH + gapY; }
 
-    // 2×2 allow grid
+    auto lifetime_allowed = [&](GrantLifetime lt) {
+        if (!st->opts || !st->opts->allowedLifetimes)
+            return true;
+        const auto& allowed = *st->opts->allowedLifetimes;
+        return std::find(allowed.begin(), allowed.end(), lt) != allowed.end();
+    };
+    struct AllowButton {
+        GrantLifetime lt;
+        const wchar_t* label;
+        const wchar_t* tip;
+        int id;
+    };
+    std::vector<AllowButton> allowButtons;
+    if (lifetime_allowed(GrantLifetime::Once))
+        allowButtons.push_back({GrantLifetime::Once, tr.btn_allow_once, tr.tip_once, IDC_ALLOW_ONCE});
+    if (lifetime_allowed(GrantLifetime::Session))
+        allowButtons.push_back({GrantLifetime::Session, tr.btn_allow_session, tr.tip_session, IDC_ALLOW_SESSION});
+    if (lifetime_allowed(GrantLifetime::Task))
+        allowButtons.push_back({GrantLifetime::Task, tr.btn_allow_task, tr.tip_task, IDC_ALLOW_TASK});
+    if (lifetime_allowed(GrantLifetime::Permanent))
+        allowButtons.push_back({GrantLifetime::Permanent, tr.btn_allow_always, tr.tip_always, IDC_ALLOW_ALWAYS});
+
+    // Allow grid (2 columns, 0..2 rows depending on allowedLifetimes)
     const int btnGap = S(8);
     const int halfW  = (contentW - btnGap) / 2;
-    const int yBtnA  = y;  y += btnH + btnGap;
-    const int yBtnB  = y;  y += btnH + gapY;
+    const int yBtnA  = y;
+    const int allowRows = static_cast<int>((allowButtons.size() + 1) / 2);
+    if (allowRows > 0)
+        y += allowRows * btnH + (allowRows - 1) * btnGap + gapY;
     const int yBtnAi = y;
     if (showAiAuto) y += btnH + gapY;
     const int yBtnC  = y;  y += btnH;
@@ -756,18 +787,22 @@ void rebuild(HWND hwnd, ConsentDlgState* st) {
     }
 
     // Scope — label and edit on a single row (label vertically centred to the edit).
-    mk_static(hwnd, tr.scope_label, x0, yScope, scopeLabelW, scopeEditH,
-              SS_LEFT | SS_CENTERIMAGE);
-    const int scopeEditX = x0 + scopeLabelW + S(8);
-    const int scopeEditW = contentW - scopeLabelW - S(8);
-    st->hScope = ::CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", st->scopeText.c_str(),
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-        scopeEditX, yScope, scopeEditW, scopeEditH, hwnd,
-        (HMENU)(UINT_PTR)IDC_SCOPE_EDIT, ::GetModuleHandleW(nullptr), nullptr);
-    {
-        HWND hHint = mk_static(hwnd, tr.scope_hint, x0, yHint, contentW, subtleH, SS_LEFT);
-        ::SendMessageW(hHint, WM_SETFONT, (WPARAM)st->subtleFont, TRUE);
-        ::SetPropW(hHint, L"pmFont", (HANDLE)1);
+    if (showScope) {
+        mk_static(hwnd, tr.scope_label, x0, yScope, scopeLabelW, scopeEditH,
+                  SS_LEFT | SS_CENTERIMAGE);
+        const int scopeEditX = x0 + scopeLabelW + S(8);
+        const int scopeEditW = contentW - scopeLabelW - S(8);
+        st->hScope = ::CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", st->scopeText.c_str(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+            scopeEditX, yScope, scopeEditW, scopeEditH, hwnd,
+            (HMENU)(UINT_PTR)IDC_SCOPE_EDIT, ::GetModuleHandleW(nullptr), nullptr);
+        {
+            HWND hHint = mk_static(hwnd, tr.scope_hint, x0, yHint, contentW, subtleH, SS_LEFT);
+            ::SendMessageW(hHint, WM_SETFONT, (WPARAM)st->subtleFont, TRUE);
+            ::SetPropW(hHint, L"pmFont", (HANDLE)1);
+        }
+    } else {
+        st->hScope = nullptr;
     }
     if (showSandbox) {
         st->hSandbox = ::CreateWindowExW(0, L"BUTTON", tr.sandbox_checkbox,
@@ -778,11 +813,15 @@ void rebuild(HWND hwnd, ConsentDlgState* st) {
             ::SendMessageW(st->hSandbox, BM_SETCHECK, BST_CHECKED, 0);
     }
 
-    // Allow grid (2×2)
-    mk_obutton(hwnd, tr.btn_allow_once,    x0,                    yBtnA, halfW, btnH, IDC_ALLOW_ONCE);
-    mk_obutton(hwnd, tr.btn_allow_session, x0 + halfW + btnGap,   yBtnA, halfW, btnH, IDC_ALLOW_SESSION);
-    mk_obutton(hwnd, tr.btn_allow_task,    x0,                    yBtnB, halfW, btnH, IDC_ALLOW_TASK);
-    mk_obutton(hwnd, tr.btn_allow_always,  x0 + halfW + btnGap,   yBtnB, halfW, btnH, IDC_ALLOW_ALWAYS);
+    // Allow grid (only offered lifetimes)
+    for (std::size_t i = 0; i < allowButtons.size(); ++i) {
+        const auto& btn = allowButtons[i];
+        const int col = static_cast<int>(i % 2);
+        const int row = static_cast<int>(i / 2);
+        const int bx = x0 + col * (halfW + btnGap);
+        const int by = yBtnA + row * (btnH + btnGap);
+        mk_obutton(hwnd, btn.label, bx, by, halfW, btnH, btn.id);
+    }
     if (showAiAuto) {
         const int thirdW = (contentW - btnGap * 2) / 3;
         mk_obutton(hwnd, tr.btn_ai_auto_once,    x0,                         yBtnAi, thirdW, btnH, IDC_AI_AUTO_ONCE);
@@ -957,6 +996,8 @@ INT_PTR CALLBACK ConsentDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         st->riskFont = ::CreateFontW(-::MulDiv(10, dpi, 72), 0, 0, 0, FW_BOLD, 0, 0, 0,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
             DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        if (st->opts && st->opts->onWindowHandle)
+            st->opts->onWindowHandle(reinterpret_cast<void*>(hwnd));
 
         st->hDlgBg   = ::CreateSolidBrush(st->pal.window_bg);
         st->hCtlBg   = ::CreateSolidBrush(st->pal.control_bg);
@@ -1120,6 +1161,8 @@ INT_PTR CALLBACK ConsentDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_DESTROY:
         if (st) {
+            if (st->opts && st->opts->onWindowHandle)
+                st->opts->onWindowHandle(nullptr);
             if (st->chan) st->chan->alive.store(false, std::memory_order_release);
             if (st->hTT)      { ::DestroyWindow(st->hTT); st->hTT = nullptr; }
             if (st->hDlgBg)   { ::DeleteObject(st->hDlgBg);   st->hDlgBg   = nullptr; }

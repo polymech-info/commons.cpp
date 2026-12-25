@@ -326,6 +326,19 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
   endif()
 endif()
 
+# Header-only Questions<Ask, Answer> unit test (Q1-Q6, zero JSON / zero platform includes).
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cli/questions_test.cpp")
+  add_executable(pm-commons-questions-test cli/questions_test.cpp)
+  target_include_directories(pm-commons-questions-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_compile_features(pm-commons-questions-test PRIVATE cxx_std_20)
+  if(MSVC)
+    target_compile_options(pm-commons-questions-test PRIVATE /W3 /utf-8 /EHsc)
+  else()
+    target_compile_options(pm-commons-questions-test PRIVATE -Wall -Wextra)
+  endif()
+endif()
+
 # Optional HTTP/TLS client (pin-before-bearer). Not part of lean commons.
 # See docs/vfs-refactor.md Phase 1. Headers live under include/pm/commons/net/.
 option(PM_COMMONS_WITH_NET "Build pm-commons-net (libcurl HTTP client)" ON)

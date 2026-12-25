@@ -95,6 +95,19 @@ struct ConsentUiOptions {
     /// callback so this UI stays free of the LLM/agent layer. May block (network
     /// LLM call); the dialog stays responsive while it runs.
     std::function<AiConsentReview(const ConsentRequest&)> runAiReview;
+
+    /// When true, hides the editable resource scope field and hint (used by peer
+    /// consent where scope narrowing is not part of the dialog; v4.md D9).
+    bool hideScopeEdit = false;
+
+    /// When set, shows only the allow buttons whose GrantLifetime is in this list.
+    /// Empty/unset keeps the default 2×2 grid (Once, Session, Task, Permanent).
+    std::optional<std::vector<GrantLifetime>> allowedLifetimes;
+
+    /// Optional lifecycle hook invoked with the native HWND (as `void*`) on
+    /// `WM_INITDIALOG` and with `nullptr` on `WM_DESTROY`. Lets an async
+    /// `QuestionSurface` close the dialog on `withdraw()`.
+    std::function<void(void*)> onWindowHandle;
 };
 
 /// Show the modal consent dialog for @p request. Returns the user's scoped

@@ -7,8 +7,8 @@
   "scripts": {
     "configure": "node ../../scripts/cmake.mjs --preset dev",
     "configure:release": "node ../../scripts/cmake.mjs --preset release",
-    "build:cpp": "npm run configure && node ../../scripts/cmake.mjs --build --preset dev --target pm-commons",
-    "build:cpp-fast": "node ../../scripts/cmake.mjs --build --preset dev --target pm-commons",
+    "build:cpp": "npm run configure && node ../../scripts/cmake.mjs --build --preset dev --target pm-commons pm-commons-questions-test",
+    "build:cpp-fast": "node ../../scripts/cmake.mjs --build --preset dev --target pm-commons pm-commons-questions-test",
     "build:pin": "node ../../scripts/cmake.mjs --build --preset dev --target pm-commons-pin",
     "build:cpp:release": "npm run configure:release && node ../../scripts/cmake.mjs --build --preset release --target pm-commons",
     "test": "node tests/run.mjs",
