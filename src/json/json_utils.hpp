@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <istream>
 #include <string>
 #include <string_view>
@@ -45,6 +46,33 @@ inline nlohmann::json parse_array_or(std::string_view text)
 {
     nlohmann::json j = try_parse(text);
     return (parse_ok(j) && j.is_array()) ? std::move(j) : nlohmann::json::array();
+}
+
+/// Reads a string field. Missing or non-string values become empty.
+inline std::string text_or(const nlohmann::json& obj, const char* key)
+{
+    if (!obj.is_object() || !obj.contains(key) || !obj[key].is_string())
+        return {};
+    return obj[key].get<std::string>();
+}
+
+/// Reads an integer field. Missing or non-integer values become @p fallback.
+inline std::int64_t int_or(const nlohmann::json& obj, const char* key, std::int64_t fallback = 0)
+{
+    if (!obj.is_object() || !obj.contains(key))
+        return fallback;
+    const auto& value = obj[key];
+    if (value.is_number_integer() || value.is_number_unsigned())
+        return value.get<std::int64_t>();
+    return fallback;
+}
+
+/// Reads a boolean field. Missing or non-boolean values become @p fallback.
+inline bool flag_or(const nlohmann::json& obj, const char* key, bool fallback = false)
+{
+    if (!obj.is_object() || !obj.contains(key) || !obj[key].is_boolean())
+        return fallback;
+    return obj[key].get<bool>();
 }
 
 } // namespace media::json
