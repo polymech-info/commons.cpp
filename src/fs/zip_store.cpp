@@ -1,5 +1,7 @@
 #include "fs/zip_store.hpp"
 
+#include "fs/archive.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -111,17 +113,6 @@ struct ZipEntry {
     std::uint32_t crc = 0;
     std::uint32_t offset = 0;
 };
-
-bool safe_archive_relative_path(const fs::path& rel)
-{
-    if (rel.empty() || rel.is_absolute())
-        return false;
-    for (const auto& part : rel) {
-        if (part == "." || part == "..")
-            return false;
-    }
-    return true;
-}
 
 } // namespace
 
@@ -313,11 +304,9 @@ bool extract_stored_zip(const fs::path& zip_path, const fs::path& out_dir, std::
         p += 46u + name_len + extra_len + comment_len;
         if (name.empty() || name.back() == '/')
             continue;
-        const fs::path rel = zip_name_to_path(name);
-        if (!safe_archive_relative_path(rel)) {
-            err = "unsafe ZIP entry path: " + name;
+        if (!media::fs::archive_entry_ok(name, err))
             return false;
-        }
+        const fs::path rel = zip_name_to_path(name);
         if (local_off + 30u > zip.size() || read_u32(zip.data() + local_off) != 0x04034b50u) {
             err = "invalid ZIP local header";
             return false;

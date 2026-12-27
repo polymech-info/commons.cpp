@@ -173,10 +173,17 @@ struct ProgressData {
     const CancelCheck* cancel_check = nullptr;
 };
 
+// CancelCheck is std::function. A non-null pointer to an empty function is
+// still unset; calling it throws std::bad_function_call across the C callback.
+bool cancel_requested(const CancelCheck* cancel)
+{
+    return cancel && *cancel && (*cancel)();
+}
+
 int cb_progress(void* ud, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 {
     const auto* pd = static_cast<const ProgressData*>(ud);
-    if (pd && pd->cancel_check && (*pd->cancel_check)())
+    if (pd && cancel_requested(pd->cancel_check))
         return 1;
     return 0;
 }
@@ -1158,7 +1165,7 @@ int cb_download_xfer(void* ud, curl_off_t, curl_off_t, curl_off_t dltotal, curl_
     auto* x = static_cast<DownloadXfer*>(ud);
     if (!x)
         return 0;
-    if (x->cancel && (*x->cancel)()) {
+    if (cancel_requested(x->cancel)) {
         x->cancelled = true;
         return 1;
     }
@@ -1177,7 +1184,7 @@ int cb_download_xfer(void* ud, curl_off_t, curl_off_t, curl_off_t dltotal, curl_
 size_t cb_write_capped(char* ptr, size_t size, size_t nmemb, void* ud)
 {
     auto* file = static_cast<CappedFile*>(ud);
-    if (file->cancel && (*file->cancel)()) {
+    if (cancel_requested(file->cancel)) {
         file->cancelled = true;
         return 0;
     }
