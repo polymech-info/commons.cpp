@@ -70,6 +70,18 @@ const ProviderEntry* find_provider_ci(const ProviderMap& providers, const std::s
     return nullptr;
 }
 
+bool official_cloud_llm_base(const std::string& provider_lc, const std::string& base_url)
+{
+    const std::string b = ascii_lower_trim(base_url);
+    if (b.empty())
+        return true;
+    if (provider_lc == "openrouter")
+        return b.find("openrouter.ai") != std::string::npos;
+    if (provider_lc == "openai")
+        return b.find("api.openai.com") != std::string::npos;
+    return true;
+}
+
 void dedupe_lower_trim(std::vector<std::string>& inout)
 {
     std::unordered_set<std::string> seen;
@@ -583,8 +595,16 @@ void merge_provider_credentials(const std::string& provider,
 
     // auth_mode controls credential priority for all other providers.
     const std::string mode = (row && !row->auth_mode.empty()) ? row->auth_mode : "auto";
+    // A non-official OpenRouter / OpenAI base is an OpenAI-compatible host.
+    // Official OAuth tokens must not be sent there; use the saved API key.
+    const bool foreign_cloud_base =
+        (provider_lc == "openrouter" || provider_lc == "openai")
+        && !official_cloud_llm_base(provider_lc, base_url);
 
-    if (mode == "oauth") {
+    if (foreign_cloud_base) {
+        if (api_key.empty() && row && !row->api_key.empty())
+            api_key = row->api_key;
+    } else if (mode == "oauth") {
         // OAuth-only: use OAuth token, ignore settings api_key.
         if (api_key.empty() && media::provider_oauth::is_supported_provider(provider_lc)) {
             std::string token, terr;

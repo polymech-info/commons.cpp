@@ -906,7 +906,9 @@ bool set_scite_magnification(int magnification, std::string& err);
 //      OpenAI-compatible chat completions (kbot::LLMClient). **API keys are not
 //      persisted in `settings.json["chat"]`** — they live under `settings.json["providers"][…]`.
 //      `chat.base_url` is allowed for router=`custom` (per preset). Other routers still
-//      take their URL from `providers[router]`. At runtime, `resolve_agent_launch` applies
+//      take their URL from `providers[router]`. A non-official OpenRouter / OpenAI
+//      `providers[router].base_url` is an OpenAI-compatible host and uses that row's
+//      API key, not the official OAuth token. At runtime, `resolve_agent_launch` applies
 //      the preset URL first, then merges provider credentials for empty fields.
 //   2) Image *creation* tools — `image_provider` / `image_model` default which
 //      backend (e.g. google, replicate) `image_create`-style tool calls use.
