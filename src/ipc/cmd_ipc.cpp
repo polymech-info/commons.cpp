@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <random>
 #include <sstream>
@@ -28,6 +29,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <cerrno>
 #include <unistd.h>
 #endif
 
@@ -227,30 +229,229 @@ int64_t now_unix_ms()
         .count();
 }
 
+enum class ProcessPresence { Alive, Dead, AccessDenied, Unknown };
+
 #if defined(_WIN32)
 int64_t current_pid() { return static_cast<int64_t>(::GetCurrentProcessId()); }
 
-bool process_alive(int64_t pid)
+int64_t filetime_to_unix_ms(const FILETIME& ft)
+{
+    ULARGE_INTEGER value{};
+    value.LowPart = ft.dwLowDateTime;
+    value.HighPart = ft.dwHighDateTime;
+    constexpr uint64_t k_unix_epoch_100ns = 116444736000000000ULL;
+    if (value.QuadPart < k_unix_epoch_100ns)
+        return 0;
+    return static_cast<int64_t>((value.QuadPart - k_unix_epoch_100ns) / 10000ULL);
+}
+
+ProcessPresence process_presence(int64_t pid)
 {
     if (pid <= 0)
-        return false;
+        return ProcessPresence::Dead;
     HANDLE h = ::OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
                              FALSE, static_cast<DWORD>(pid));
-    if (!h)
-        return false;
+    if (!h) {
+        const DWORD err = ::GetLastError();
+        if (err == ERROR_ACCESS_DENIED)
+            return ProcessPresence::AccessDenied;
+        if (err == ERROR_INVALID_PARAMETER)
+            return ProcessPresence::Dead;
+        return ProcessPresence::Unknown;
+    }
     DWORD code = STILL_ACTIVE;
     const BOOL ok = ::GetExitCodeProcess(h, &code);
     ::CloseHandle(h);
-    return ok && code == STILL_ACTIVE;
+    if (!ok)
+        return ProcessPresence::Unknown;
+    return code == STILL_ACTIVE ? ProcessPresence::Alive : ProcessPresence::Dead;
+}
+
+int64_t process_created_unix_ms(int64_t pid)
+{
+    if (pid <= 0)
+        return 0;
+    HANDLE h = (pid == current_pid())
+                   ? ::GetCurrentProcess()
+                   : ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                   static_cast<DWORD>(pid));
+    if (!h)
+        return 0;
+    FILETIME created{}, exited{}, kernel{}, user{};
+    const BOOL ok = ::GetProcessTimes(h, &created, &exited, &kernel, &user);
+    if (h != ::GetCurrentProcess())
+        ::CloseHandle(h);
+    return ok ? filetime_to_unix_ms(created) : 0;
 }
 #else
 int64_t current_pid() { return static_cast<int64_t>(::getpid()); }
 
-bool process_alive(int64_t pid)
+ProcessPresence process_presence(int64_t pid)
 {
-    return pid > 0 && ::kill(static_cast<pid_t>(pid), 0) == 0;
+    if (pid <= 0)
+        return ProcessPresence::Dead;
+    if (::kill(static_cast<pid_t>(pid), 0) == 0)
+        return ProcessPresence::Alive;
+    if (errno == ESRCH)
+        return ProcessPresence::Dead;
+    if (errno == EPERM)
+        return ProcessPresence::AccessDenied;
+    return ProcessPresence::Unknown;
+}
+
+int64_t process_created_unix_ms(int64_t pid)
+{
+    (void)pid;
+    return 0;
 }
 #endif
+
+bool process_alive(int64_t pid)
+{
+    return process_presence(pid) != ProcessPresence::Dead;
+}
+
+bool process_dead(int64_t pid)
+{
+    return process_presence(pid) == ProcessPresence::Dead;
+}
+
+fs::path descriptor_path(int64_t pid);
+#if !defined(_WIN32)
+fs::path socket_path(int64_t pid);
+#endif
+
+bool identity_mismatch(const InstanceDescriptor& descriptor)
+{
+    const int64_t created = process_created_unix_ms(descriptor.pid);
+    if (created <= 0 || descriptor.started_unix_ms <= 0)
+        return false;
+    return created > descriptor.started_unix_ms + 2000;
+}
+
+bool descriptor_matches_disk(const InstanceDescriptor& expected)
+{
+    try {
+        std::ifstream ifs(descriptor_path(expected.pid), std::ios::binary);
+        if (!ifs)
+            return false;
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        const auto current = InstanceDescriptor::from_json(nlohmann::json::parse(ss.str()));
+        return current.pid == expected.pid
+            && current.started_unix_ms == expected.started_unix_ms
+            && current.endpoint == expected.endpoint
+            && current.token == expected.token;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool ping_matches(const InstanceDescriptor& descriptor, int ping_timeout_ms, std::string& err)
+{
+    nlohmann::json reply;
+    if (!send_action(descriptor, "ping", {}, reply, err, ping_timeout_ms))
+        return false;
+    if (reply.value("type", std::string{}) != "pong") {
+        err = "ping failed";
+        return false;
+    }
+    if (reply.value("pid", int64_t{0}) != descriptor.pid) {
+        err = "ping pid mismatch";
+        return false;
+    }
+    return true;
+}
+
+bool should_reap_descriptor(const InstanceDescriptor& descriptor, std::string& reason)
+{
+    if (process_dead(descriptor.pid)) {
+        reason = "pid not running";
+        return true;
+    }
+    if (identity_mismatch(descriptor)) {
+        reason = "pid reused";
+        return true;
+    }
+    return false;
+}
+
+bool remove_stale_descriptor(const InstanceDescriptor& descriptor, std::string& err)
+{
+    std::string reason;
+    if (!descriptor_matches_disk(descriptor) || !should_reap_descriptor(descriptor, reason))
+        return false;
+    if (!descriptor_matches_disk(descriptor))
+        return false;
+
+    std::error_code ec;
+    fs::remove(descriptor_path(descriptor.pid), ec);
+    if (ec) {
+        err = ec.message();
+        return false;
+    }
+#if !defined(_WIN32)
+    fs::remove(socket_path(descriptor.pid), ec);
+    if (ec && err.empty())
+        err = "socket: " + ec.message();
+#endif
+    return true;
+}
+
+std::string ascii_lower(std::string text)
+{
+    for (char& ch : text) {
+        if (ch >= 'A' && ch <= 'Z')
+            ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    return text;
+}
+
+std::string process_image_path(int64_t pid)
+{
+    if (pid <= 0)
+        return {};
+#if defined(_WIN32)
+    HANDLE h = (pid == current_pid())
+                   ? ::GetCurrentProcess()
+                   : ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                   static_cast<DWORD>(pid));
+    if (!h)
+        return {};
+    wchar_t buf[MAX_PATH * 4]{};
+    DWORD size = static_cast<DWORD>(std::size(buf));
+    std::string out;
+    if (::QueryFullProcessImageNameW(h, 0, buf, &size) && size > 0)
+        out = media::path::path_to_utf8(fs::path(std::wstring(buf, size)));
+    if (h != ::GetCurrentProcess())
+        ::CloseHandle(h);
+    return out;
+#else
+    const fs::path link = fs::path("/proc") / std::to_string(pid) / "exe";
+    std::error_code ec;
+    const fs::path resolved = fs::read_symlink(link, ec);
+    if (ec || resolved.empty())
+        return {};
+    return media::path::path_to_utf8(resolved);
+#endif
+}
+
+std::string install_root_from_image(const std::string& image)
+{
+    if (image.empty())
+        return {};
+    try {
+        fs::path dir = media::path::path_from_utf8(image).parent_path();
+        if (dir.empty())
+            return {};
+        const std::string leaf = ascii_lower(media::path::path_to_utf8(dir.filename()));
+        if (leaf.rfind("win-", 0) == 0 && dir.has_parent_path())
+            dir = dir.parent_path();
+        return media::path::path_to_utf8(dir);
+    } catch (...) {
+        return {};
+    }
+}
 
 // Filesystem-safe stem from pid (avoids colons on Windows)
 std::string pid_stem(int64_t pid)
@@ -281,7 +482,7 @@ bool write_descriptor(const InstanceDescriptor& d, std::string& err)
                 err = "cannot open " + media::path::path_to_utf8(tmp_path);
                 return false;
             }
-            ofs << d.to_json().dump(2);
+            ofs << d.to_storage_json().dump(2);
         }
         std::error_code ec;
         fs::rename(tmp_path, final_path, ec);
@@ -341,17 +542,25 @@ nlohmann::json InstanceDescriptor::to_json() const
         {"kind",          kind_str(kind)},
         {"pid",           pid},
         {"cwd",           cwd},
+        {"exe",           exe},
+        {"installRoot",   install_root},
         {"endpoint",      endpoint},
         {"transport",     transport},
         {"startedUnixMs", started_unix_ms},
         {"label",         label},
         {"cmdline",       cmdline},
         {"commandId",     command_id},
-        {"token",         token},
         {"settingsOwner", settings_owner},
         {"settingsEpoch", settings_epoch},
         {"settingsRevision", settings_revision},
     };
+}
+
+nlohmann::json InstanceDescriptor::to_storage_json() const
+{
+    nlohmann::json j = to_json();
+    j["token"] = token;
+    return j;
 }
 
 InstanceDescriptor InstanceDescriptor::from_json(const nlohmann::json& j)
@@ -361,6 +570,8 @@ InstanceDescriptor InstanceDescriptor::from_json(const nlohmann::json& j)
     d.kind             = kind_from_str(j.value("kind", std::string{}));
     d.pid              = j.value("pid",            int64_t{0});
     d.cwd              = j.value("cwd",            std::string{});
+    d.exe              = j.value("exe",            std::string{});
+    d.install_root     = j.value("installRoot",    std::string{});
     d.endpoint         = j.value("endpoint",       std::string{});
     d.transport        = j.value("transport",      std::string{});
     d.started_unix_ms  = j.value("startedUnixMs",  int64_t{0});
@@ -438,7 +649,8 @@ struct InstanceServer::Impl {
     {
         if (!reply.is_object())
             return reply;
-        const std::string id = req.value("id", std::string{});
+        const std::string id = (req.is_object() && req.contains("id") && req["id"].is_string())
+            ? req["id"].get<std::string>() : std::string{};
         if (!id.empty() && !reply.contains("id"))
             reply["id"] = id;
         if (!reply.contains("pid"))
@@ -452,8 +664,10 @@ struct InstanceServer::Impl {
     // then the extra slot. A handler returns null JSON to decline.
     nlohmann::json dispatch(const nlohmann::json& req)
     {
-        const std::string action = req.value("action", std::string{});
-        const std::string id     = req.value("id",     std::string{});
+        const std::string action = (req.is_object() && req.contains("action") && req["action"].is_string())
+            ? req["action"].get<std::string>() : std::string{};
+        const std::string id     = (req.is_object() && req.contains("id") && req["id"].is_string())
+            ? req["id"].get<std::string>() : std::string{};
 
         auto base = [&]() {
             nlohmann::json reply;
@@ -569,10 +783,15 @@ struct InstanceServer::Impl {
                 logger::warn("[cmd_ipc] protocol violation: malformed JSON frame — disconnecting");
                 break;
             }
+            if (!req.is_object()) {
+                logger::warn("[cmd_ipc] protocol violation: request is not a JSON object — disconnecting");
+                break;
+            }
 
             // ── Authenticate (first frame only) ──────────────────────────────
             if (!authed) {
-                const std::string proof = req.value("proof", std::string{});
+                const std::string proof = (req.contains("proof") && req["proof"].is_string())
+                    ? req["proof"].get<std::string>() : std::string{};
                 if (!verify_client_proof(descriptor.token, nonce, proof)) {
                     logger::warn("[cmd_ipc] auth failure — disconnecting client");
                     nlohmann::json r;
@@ -601,7 +820,12 @@ struct InstanceServer::Impl {
                 }
             }
 
-            write_frame(sock, reply.dump(), ec);
+            try {
+                write_frame(sock, reply.dump(), ec);
+            } catch (const std::exception& e) {
+                logger::warn(std::string("[cmd_ipc] reply encode failed: ") + e.what());
+                break;
+            }
             if (ec)
                 break;
             // stop action sets running=false; close connection after ack.
@@ -633,7 +857,13 @@ struct InstanceServer::Impl {
             acceptor->accept(sock, ec);
             if (ec || !running.load())
                 break;
-            handle_client(std::move(sock));
+            try {
+                handle_client(std::move(sock));
+            } catch (const std::exception& e) {
+                logger::warn(std::string("[cmd_ipc] client failed: ") + e.what());
+            } catch (...) {
+                logger::warn("[cmd_ipc] unexpected client failure");
+            }
             // stop action (from a client) sets running=false; break here to
             // exit cleanly after the connection closes.
             if (!running.load())
@@ -693,6 +923,8 @@ bool InstanceServer::start(ProcessKind kind, const std::string& cwd, std::string
     d.id               = "pid:" + std::to_string(d.pid);
     d.kind             = kind;
     d.cwd              = cwd;
+    d.exe              = process_image_path(d.pid);
+    d.install_root     = install_root_from_image(d.exe);
     d.transport        = kTransport;
     d.started_unix_ms  = now_unix_ms();
     d.label            = label;
@@ -830,15 +1062,14 @@ std::vector<InstanceRecord> list_instance_records(bool validate_ping,
             ss << ifs.rdbuf();
             const auto j = nlohmann::json::parse(ss.str());
             auto d = InstanceDescriptor::from_json(j);
+            tag_instance_install(d);
             InstanceRecord rec;
             rec.descriptor = std::move(d);
-            if (!process_alive(rec.descriptor.pid)) {
+            if (should_reap_descriptor(rec.descriptor, rec.orphan_reason)) {
                 rec.orphaned = true;
-                rec.orphan_reason = "pid not running";
             } else if (validate_ping) {
-                nlohmann::json reply;
                 std::string ping_err;
-                if (!send_action(rec.descriptor, "ping", {}, reply, ping_err, ping_timeout_ms)) {
+                if (!ping_matches(rec.descriptor, ping_timeout_ms, ping_err)) {
                     rec.orphaned = true;
                     rec.orphan_reason = ping_err.empty() ? "ping failed" : ping_err;
                 }
@@ -870,12 +1101,11 @@ std::vector<InstanceDescriptor> list_instances()
             ss << ifs.rdbuf();
             const auto j = nlohmann::json::parse(ss.str());
             auto d = InstanceDescriptor::from_json(j);
-            if (!process_alive(d.pid)) {
-                std::error_code rep;
-                fs::remove(entry.path(), rep);
-#if !defined(_WIN32)
-                fs::remove(socket_path(d.pid), rep);
-#endif
+            tag_instance_install(d);
+            std::string reason;
+            if (should_reap_descriptor(d, reason)) {
+                std::string remove_err;
+                (void)remove_stale_descriptor(d, remove_err);
                 continue;
             }
             out.push_back(std::move(d));
@@ -887,24 +1117,46 @@ std::vector<InstanceDescriptor> list_instances()
 
 PruneResult prune_instance_records(bool validate_ping, int ping_timeout_ms)
 {
+    (void)validate_ping;
+    (void)ping_timeout_ms;
+
     PruneResult result;
-    const auto records = list_instance_records(validate_ping, ping_timeout_ms);
-    result.scanned = static_cast<int>(records.size());
-    for (const auto& rec : records) {
-        if (!rec.orphaned)
-            continue;
-        std::error_code ec;
-        fs::remove(descriptor_path(rec.descriptor.pid), ec);
-        if (ec) {
-            result.errors.push_back(rec.descriptor.id + ": " + ec.message());
-            continue;
-        }
-#if !defined(_WIN32)
-        fs::remove(socket_path(rec.descriptor.pid), ec);
+    const fs::path dir = instances_dir();
+    if (dir.empty())
+        return result;
+
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
         if (ec)
-            result.errors.push_back(rec.descriptor.id + " socket: " + ec.message());
-#endif
-        result.removed.push_back(rec);
+            break;
+        if (entry.path().extension() != ".json")
+            continue;
+        try {
+            std::ifstream ifs(entry.path(), std::ios::binary);
+            if (!ifs)
+                continue;
+            std::ostringstream ss;
+            ss << ifs.rdbuf();
+            const auto j = nlohmann::json::parse(ss.str());
+            auto d = InstanceDescriptor::from_json(j);
+            tag_instance_install(d);
+            ++result.scanned;
+
+            InstanceRecord rec;
+            rec.descriptor = std::move(d);
+            if (!should_reap_descriptor(rec.descriptor, rec.orphan_reason))
+                continue;
+            rec.orphaned = true;
+
+            std::string remove_err;
+            if (!remove_stale_descriptor(rec.descriptor, remove_err)) {
+                if (!remove_err.empty())
+                    result.errors.push_back(rec.descriptor.id + ": " + remove_err);
+                continue;
+            }
+            result.removed.push_back(std::move(rec));
+        } catch (...) {
+        }
     }
     return result;
 }
@@ -928,6 +1180,14 @@ bool find_instance(const std::string& key, InstanceDescriptor& out)
         }
     }
     return false;
+}
+
+void tag_instance_install(InstanceDescriptor& descriptor)
+{
+    if (descriptor.exe.empty() && process_alive(descriptor.pid))
+        descriptor.exe = process_image_path(descriptor.pid);
+    if (descriptor.install_root.empty())
+        descriptor.install_root = install_root_from_image(descriptor.exe);
 }
 
 // ── send_action ───────────────────────────────────────────────────────────────

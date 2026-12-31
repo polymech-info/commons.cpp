@@ -31,9 +31,13 @@ Cross-process bus for live Tanit instances: UI, CLI, daemon, assistant, xBlox, l
 
 4-byte little-endian length, then a UTF-8 JSON body. Frames are capped at 16 MiB. `send_action` connects, reads the challenge, sends one request, reads one reply. An `auth failed` reply is a transport error.
 
-The descriptor JSON is one `<pid>.json` file: `id` (`pid:<n>`), `kind`, `pid`, `cwd`, `endpoint` (port or socket path), `transport` (`tcp` or `uds`), `startedUnixMs`, `label`, `cmdline`, `commandId` (from `PM_IMAGE_COMMAND_ID`), `token`, and the three settings fields.
+The descriptor JSON is one `<pid>.json` file: `id` (`pid:<n>`), `kind`, `pid`, `cwd`, `exe`, `installRoot`, `endpoint` (port or socket path), `transport` (`tcp` or `uds`), `startedUnixMs`, `label`, `cmdline`, `commandId` (from `PM_IMAGE_COMMAND_ID`), `token`, and the three settings fields. `to_storage_json()` writes that file. `to_json()` is the public listing used by `status`, `run-ipc list --json`, prune results, and the activity tree; it omits `token`.
 
-`list_instances` drops descriptors whose pid is dead. `list_instance_records` keeps them and can mark a live pid orphaned when `ping` fails. `prune_instance_records` deletes those rows.
+`exe` is the process image path. `installRoot` is the install or `dist` folder that owns that image: when the exe sits in a `win-*` directory such as `win-x64`, the parent of that directory. `cwd` stays the working folder and is often unrelated to the install.
+
+`start` writes `exe` and `installRoot` for new processes. `list_instances` and `list_instance_records` fill those fields from the live pid when an older descriptor omitted them. Listings do not rewrite the descriptor file.
+
+`list_instances` drops descriptors whose pid is dead, or whose pid was reused by a later process (creation time after `startedUnixMs`). `list_instance_records` keeps those rows and can mark a live pid orphaned when `ping` fails or the reply is not a matching `pong`. `prune_instance_records` deletes only dead or reused pids. A live process that misses a ping stays registered. Removal re-reads the descriptor and skips the file if `startedUnixMs`, endpoint, or token changed.
 
 ## Host setup
 

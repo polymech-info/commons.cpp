@@ -4,8 +4,8 @@
 // Each pm-image process that activates this subsystem:
 //   1. Writes a small JSON descriptor to the instances directory on startup.
 //   2. Listens on a loopback socket for length-prefixed JSON frames.
-//   3. Removes the descriptor on clean shutdown. list_instances() reaps dead
-//      PIDs; list_instance_records() leaves them visible for diagnostics.
+//   3. Removes the descriptor on clean shutdown. list_instances() reaps dead or
+//      reused PIDs; list_instance_records() leaves them visible for diagnostics.
 //
 // Transport: loopback TCP on Windows, AF_UNIX stream socket elsewhere.
 // Wire format: 4-byte little-endian length prefix + UTF-8 JSON body — the same
@@ -82,6 +82,8 @@ struct InstanceDescriptor {
     ProcessKind  kind = ProcessKind::Unknown;
     int64_t      pid  = 0;
     std::string  cwd;
+    std::string  exe;                // process image path
+    std::string  install_root;       // install / dist folder that owns exe
     std::string  endpoint;           // TCP: "<port>"; UDS: abs .sock path
     std::string  transport;          // "tcp" | "uds"
     int64_t      started_unix_ms = 0;
@@ -110,7 +112,8 @@ struct InstanceDescriptor {
     // of this token to issue any action. It is stored ONLY in this descriptor
     // file, which lives under the per-user profile dir (OS ACL restricts it to
     // the current Windows user), and in the owning process's memory — never
-    // hardcoded. See cmd_ipc.cpp for the handshake + threat model notes.
+    // hardcoded. Public JSON from to_json() omits this field.
+    // See cmd_ipc.cpp for the handshake + threat model notes.
     std::string  token;
 
     // Settings-owner advertisement (docs/settings-next2.md). Cheap discovery of
@@ -119,7 +122,10 @@ struct InstanceDescriptor {
     std::uint64_t settings_epoch = 0;
     std::uint64_t settings_revision = 0;
 
+    // Public listing / status / CLI / web JSON. Omits the authentication token.
     nlohmann::json        to_json() const;
+    // On-disk descriptor JSON. Includes the authentication token.
+    nlohmann::json        to_storage_json() const;
     static InstanceDescriptor from_json(const nlohmann::json& j);
 };
 
@@ -220,23 +226,28 @@ private:
 
 // ── Discovery helpers ────────────────────────────────────────────────────────
 
-// Enumerate live instances; automatically reaps descriptors whose owning pid
-// is no longer running.
+// Enumerate live instances. Reaps descriptors whose owning pid is dead or whose
+// pid was reused by a later process. A live pid that merely fails ping stays.
 std::vector<InstanceDescriptor> list_instances();
 
 // Enumerate descriptor files without pruning. When validate_ping is true, live
-// PIDs are also authenticated via ping; failed ping marks the row orphaned.
+// PIDs are also authenticated via ping; a failed ping marks the row orphaned
+// for display. Prune does not treat that mark as permission to delete.
 std::vector<InstanceRecord> list_instance_records(bool validate_ping = true,
                                                   int ping_timeout_ms = 500);
 
-// Remove orphaned instance descriptors from the run-ipc registry. Uses the same
-// validation as list_instance_records(); live descriptors are left untouched.
+// Remove descriptors whose pid is dead or reused. Live and unresponsive
+// instances stay, even when ping times out.
 PruneResult prune_instance_records(bool validate_ping = true,
                                    int ping_timeout_ms = 500);
 
 // Resolve an instance by exact id, or by numeric pid (e.g. "1234" → "pid:1234").
 // Returns false when nothing matches.
 bool find_instance(const std::string& key, InstanceDescriptor& out);
+
+// Fill empty exe / installRoot from the live pid. Listings call this so already
+// running processes are tagged even when their descriptor predates those fields.
+void tag_instance_install(InstanceDescriptor& descriptor);
 
 // ── Transport ────────────────────────────────────────────────────────────────
 
