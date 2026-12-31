@@ -30,6 +30,7 @@
 #include "commons/commons_host.hpp"
 #include "settings/settings_store.hpp"
 #include "llm/chat_session_store.hpp"
+#include "fs/path_sanitizer.hpp"
 #include "llm/mcp_config.hpp"
 #include "logging/pm_log.hpp"
 #include "model/resource_schema.hpp"
@@ -952,9 +953,7 @@ void cmd_storage_import(const std::string& file) {
 #if FEATURE_COMMAND_TEST
 json session_store_options_json() {
     const auto opts = media::llm::chat_sessions::active_options();
-    const auto backend = opts.backend == media::llm::chat_sessions::StoreBackend::SecureStorage
-        ? "secure-storage"
-        : "legacy-files";
+    const auto backend = media::llm::chat_sessions::backend_token();
     std::string protection = "encrypted";
     if (opts.protection == media::llm::chat_sessions::ProtectionMode::Plain)
         protection = "plain";
@@ -1100,6 +1099,23 @@ void cmd_session_store_query() {
     q["options"] = session_store_options_json();
     q["error"] = err;
     emit(q);
+}
+
+void cmd_session_store_dump(const std::string& id, const std::string& out_dir) {
+    apply_config_dir();
+    std::string err;
+    const auto dest = media::path::path_from_utf8(out_dir);
+    const bool ok = id.empty()
+        ? media::llm::chat_sessions::dump_store(dest, err)
+        : media::llm::chat_sessions::dump_session(id, dest, err);
+    emit({
+        {"ok", ok},
+        {"function", "session-store.dump"},
+        {"options", session_store_options_json()},
+        {"id", id},
+        {"out", out_dir},
+        {"error", err},
+    });
 }
 
 void cmd_session_store_prune(int keep_latest) {
@@ -3989,6 +4005,14 @@ int main(int argc, char** argv) {
             auto id = std::make_shared<std::string>();
             p->add_option("--id", *id, "Session id.")->required();
             p->callback([id] { cmd_session_store_delete(*id); });
+        }
+        {
+            auto* p = ss->add_subcommand("dump", "Export readable JSON copies of SQLite session documents.");
+            auto id = std::make_shared<std::string>();
+            auto out = std::make_shared<std::string>();
+            p->add_option("--id", *id, "Optional session id. Omit to dump every session.");
+            p->add_option("--out", *out, "Destination directory.")->required();
+            p->callback([id, out] { cmd_session_store_dump(*id, *out); });
         }
         {
             auto* p = ss->add_subcommand("prune", "Keep the newest N sessions and delete the rest.");

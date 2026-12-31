@@ -11,11 +11,11 @@ namespace pm::security {
 // These are intentionally kept with the security defaults, not with the active
 // profile setting. A profile like LIGHT/STRICT does not decide where sessions
 // are stored or whether they are signed/encrypted.
-inline constexpr const char k_session_storage_backend_default[] = "secure-storage";
+inline constexpr const char k_session_storage_backend_default[] = "sqlite";
 inline constexpr const char k_session_storage_root_default[] = "";
-// Signed session documents stay readable JSON with a local signature. Encryption
-// remains available as an explicit protection mode (and via managed policy).
-inline constexpr const char k_session_storage_protection_default[] = "signed";
+// SQLite session documents stay plaintext JSON unless encryption is opted in.
+// Encryption remains available as an explicit protection mode (and via managed policy).
+inline constexpr const char k_session_storage_protection_default[] = "plain";
 inline constexpr int k_session_storage_max_sessions_default = 50;
 // Session memory *sidecar* documents (pm://session-memory/<id>) are signed-only
 // by default. Encryption can be layered on top when the global protection mode

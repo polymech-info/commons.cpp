@@ -1094,13 +1094,16 @@ std::vector<InstanceDescriptor> list_instances()
         if (entry.path().extension() != ".json")
             continue;
         try {
-            std::ifstream ifs(entry.path(), std::ios::binary);
-            if (!ifs)
-                continue;
-            std::ostringstream ss;
-            ss << ifs.rdbuf();
-            const auto j = nlohmann::json::parse(ss.str());
-            auto d = InstanceDescriptor::from_json(j);
+            InstanceDescriptor d;
+            {
+                std::ifstream ifs(entry.path(), std::ios::binary);
+                if (!ifs)
+                    continue;
+                std::ostringstream ss;
+                ss << ifs.rdbuf();
+                const auto j = nlohmann::json::parse(ss.str());
+                d = InstanceDescriptor::from_json(j);
+            }
             tag_instance_install(d);
             std::string reason;
             if (should_reap_descriptor(d, reason)) {
@@ -1132,13 +1135,16 @@ PruneResult prune_instance_records(bool validate_ping, int ping_timeout_ms)
         if (entry.path().extension() != ".json")
             continue;
         try {
-            std::ifstream ifs(entry.path(), std::ios::binary);
-            if (!ifs)
-                continue;
-            std::ostringstream ss;
-            ss << ifs.rdbuf();
-            const auto j = nlohmann::json::parse(ss.str());
-            auto d = InstanceDescriptor::from_json(j);
+            InstanceDescriptor d;
+            {
+                std::ifstream ifs(entry.path(), std::ios::binary);
+                if (!ifs)
+                    continue;
+                std::ostringstream ss;
+                ss << ifs.rdbuf();
+                const auto j = nlohmann::json::parse(ss.str());
+                d = InstanceDescriptor::from_json(j);
+            }
             tag_instance_install(d);
             ++result.scanned;
 

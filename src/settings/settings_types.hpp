@@ -23,7 +23,7 @@ using ProviderMap = std::map<std::string, ProviderEntry>;
 /// Policy/GPO can later clamp these fields, but the user settings shape is
 /// intentionally simple and mirrors the secure-storage document backend.
 struct SessionStorageSettings {
-    std::string backend = pm::security::k_session_storage_backend_default;  ///< secure-storage
+    std::string backend = pm::security::k_session_storage_backend_default;  ///< sqlite
     std::string root;                                                       ///< empty = default config_dir/sessions
     std::string protection = pm::security::k_session_storage_protection_default; ///< plain | signed | encrypted | encrypted+up
     int max_sessions = pm::security::k_session_storage_max_sessions_default;

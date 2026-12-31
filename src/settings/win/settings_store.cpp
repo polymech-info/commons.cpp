@@ -1706,7 +1706,25 @@ static bool parse_settings_root_or_err(const std::string& raw, const char* conte
     return true;
 }
 
-static bool settings_load_disk_root(json& out, std::string& err);
+static bool settings_load_disk_root(json& out, std::string& err)
+{
+    out = json::object();
+    std::string raw;
+#if FEATURE_SECURE_STORAGE
+    if (!load_settings_profile_document(raw, err))
+        return false;
+#else
+    const fs::path sp = roaming_settings_json_path_unlocked();
+    std::vector<unsigned char> bytes;
+    if (!read_file_bytes(sp, bytes) || bytes.empty())
+        return true;
+    if (!decode_settings_raw_bytes(bytes, raw, err))
+        return false;
+#endif
+    if (raw.empty())
+        return true;
+    return parse_settings_root_or_err(raw, "settings_owner_watch", out, err);
+}
 
 static const json* settings_chat_presets(const json& root)
 {
@@ -2258,26 +2276,6 @@ static bool settings_watch_batch_touches_profile(const std::vector<media::FileCh
             return true;
     }
     return false;
-}
-
-static bool settings_load_disk_root(json& out, std::string& err)
-{
-    out = json::object();
-    std::string raw;
-#if FEATURE_SECURE_STORAGE
-    if (!load_settings_profile_document(raw, err))
-        return false;
-#else
-    const fs::path sp = roaming_settings_json_path_unlocked();
-    std::vector<unsigned char> bytes;
-    if (!read_file_bytes(sp, bytes) || bytes.empty())
-        return true;
-    if (!decode_settings_raw_bytes(bytes, raw, err))
-        return false;
-#endif
-    if (raw.empty())
-        return true;
-    return parse_settings_root_or_err(raw, "settings_owner_watch", out, err);
 }
 
 // put_document writes settings.json.doc, .meta, and .sig, then commits
