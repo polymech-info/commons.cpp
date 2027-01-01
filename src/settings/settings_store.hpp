@@ -50,8 +50,10 @@ std::filesystem::path get_user_desktop_dir();
 std::filesystem::path get_settings_json_path();
 // Legacy/plaintext import-export path. Active commands use pm://config/commands.json.
 std::filesystem::path get_command_json_path();
-/** Daemon host config: get_config_dir() / "daemon.json". */
+/** Legacy hotkey shortcut file: get_config_dir() / "daemon.json". */
 std::filesystem::path get_daemon_json_path();
+/** Session tray launch file: get_config_dir() / "services.json". */
+std::filesystem::path get_services_json_path();
 /** Path whose parent directory should be watched for command-document changes. */
 std::filesystem::path command_cache_watch_path();
 std::filesystem::path get_settings_effective_read_path();

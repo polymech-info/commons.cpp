@@ -9,7 +9,7 @@
 // durable/cache roots explicitly:
 //
 //   - LocalState  -> durable per-user settings/config (settings.json, sessions,
-//                    daemon.json, ipc, resources/documents, encryption key).
+//                    services.json, ipc, resources/documents, encryption key).
 //   - LocalCache  -> rebuildable data (downloaded models, thumbnails,
 //                    embeddings, temp, logs).
 //

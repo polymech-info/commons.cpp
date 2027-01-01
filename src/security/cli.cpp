@@ -1104,16 +1104,18 @@ void cmd_session_store_query() {
 void cmd_session_store_dump(const std::string& id, const std::string& out_dir) {
     apply_config_dir();
     std::string err;
-    const auto dest = media::path::path_from_utf8(out_dir);
+    const auto dest = out_dir.empty()
+        ? media::llm::chat_sessions::default_export_dir()
+        : media::path::path_from_utf8(out_dir);
     const bool ok = id.empty()
-        ? media::llm::chat_sessions::dump_store(dest, err)
-        : media::llm::chat_sessions::dump_session(id, dest, err);
+        ? media::llm::chat_sessions::export_store(dest, err)
+        : media::llm::chat_sessions::export_session(id, dest, err);
     emit({
         {"ok", ok},
         {"function", "session-store.dump"},
         {"options", session_store_options_json()},
         {"id", id},
-        {"out", out_dir},
+        {"out", media::path::path_to_utf8(dest)},
         {"error", err},
     });
 }
@@ -4011,7 +4013,7 @@ int main(int argc, char** argv) {
             auto id = std::make_shared<std::string>();
             auto out = std::make_shared<std::string>();
             p->add_option("--id", *id, "Optional session id. Omit to dump every session.");
-            p->add_option("--out", *out, "Destination directory.")->required();
+            p->add_option("--out", *out, "Destination directory. Default: <config-dir>/sessions_raw.");
             p->callback([id, out] { cmd_session_store_dump(*id, *out); });
         }
         {

@@ -91,9 +91,13 @@ std::filesystem::path get_settings_json_path();
 std::filesystem::path get_command_json_path();
 
 /**
- * Global shortcut daemon config: get_config_dir() / "daemon.json".
+ * Legacy hotkey shortcut file: get_config_dir() / "daemon.json".
+ * Live built-in shortcuts live on the hotkeys row in services.json.
  */
 std::filesystem::path get_daemon_json_path();
+
+/** Session tray launch file: get_config_dir() / "services.json". */
+std::filesystem::path get_services_json_path();
 
 /** Path whose parent directory should be watched for command-document changes. */
 std::filesystem::path command_cache_watch_path();

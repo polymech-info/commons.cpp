@@ -10,6 +10,12 @@
 // Marshal to your UI thread (e.g. ::PostMessage with a heap-allocated batch) before
 // touching UI state. The callback is never invoked after Stop()/destruction returns.
 //
+// The callback must not call Watch(), Stop(), or destroy this FileWatcher. Doing so
+// can join the worker from itself or deadlock during shutdown.
+//
+// Watch() returns only after monitoring has started (the first directory read is
+// submitted) or after startup has failed.
+//
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -25,6 +31,9 @@ enum class FileChangeKind {
     RenamedNew,     // the destination name of a rename (treat like Added)
     OverflowRescan, // the change buffer overflowed; individual events were lost —
                     // the consumer should re-enumerate the folder. `path` is empty.
+    WatchLost,      // monitoring stopped unexpectedly (folder deleted, handle
+                    // failure). The consumer must re-establish the watch or fall
+                    // back. `path` is the watched folder when known.
 };
 
 struct FileChange {
@@ -53,7 +62,8 @@ public:
     /// Begin (or re-point) watching @p folder. Stops any active watch first.
     /// @param recursive  watch the whole subtree (default: this folder only).
     /// @return true if the watch is now active for @p folder; false if @p folder
-    ///         is not a directory, could not be opened, or the platform is unsupported.
+    ///         is not a directory, could not be opened, monitoring failed to
+    ///         start, or the platform is unsupported.
     bool Watch(const std::filesystem::path& folder, bool recursive = false);
 
     /// Stop the active watch and join the worker thread. Safe to call repeatedly.

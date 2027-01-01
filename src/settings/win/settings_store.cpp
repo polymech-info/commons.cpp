@@ -1016,6 +1016,10 @@ fs::path get_daemon_json_path() {
     return get_config_dir() / "daemon.json";
 }
 
+fs::path get_services_json_path() {
+    return get_config_dir() / "services.json";
+}
+
 static fs::path settings_effective_read_path_unlocked();
 
 fs::path get_settings_effective_read_path() {

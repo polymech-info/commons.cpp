@@ -117,6 +117,11 @@ fs::path get_daemon_json_path()
     return get_config_dir() / "daemon.json";
 }
 
+fs::path get_services_json_path()
+{
+    return get_config_dir() / "services.json";
+}
+
 fs::path command_cache_watch_path()
 {
     return get_command_json_path();
